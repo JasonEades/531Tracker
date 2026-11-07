@@ -38,6 +38,18 @@ public interface IPplSessionService
 public class PplSessionService(AppDbContext db, ICurrentUserService userContext) : IPplSessionService
 {
     public const double MaxWeight = 2000;
+    /// <summary>Weight added to the next session's suggestion after every target rep was hit on the final set.</summary>
+    public const double ProgressionStep = 5;
+
+    /// <summary>
+    /// The final completed set (with logged weight) when it reached its target reps — the signal to go up
+    /// <see cref="ProgressionStep"/> next session; otherwise null.
+    /// </summary>
+    public static PplSessionSet? FinalSetHitAllReps(IEnumerable<PplSessionSet> sets)
+    {
+        var final = sets.Where(s => s.IsCompleted).OrderBy(s => s.SetNumber).LastOrDefault();
+        return final is { ActualWeight: > 0, ActualReps: int reps } && reps >= final.TargetReps ? final : null;
+    }
     public const int MaxReps = 100;
 
     public static bool IsValidWeight(double weight) => double.IsFinite(weight) && weight is >= 0 and <= MaxWeight;
@@ -181,7 +193,8 @@ public class PplSessionService(AppDbContext db, ICurrentUserService userContext)
     /// Makes the plan exercise's weight the working weight the user settled on — the weight of the last set
     /// (completed sets first, otherwise any set with an entered weight) — so the next session starts from it.
     /// Adjusting mid-session (e.g. 30 → 45 → 55) carries the final 55 forward, up or down.
-    /// Weights only ever change through the user's own edits — there is no automatic increase.
+    /// Weights here only change through the user's own edits; the +5 after hitting every rep on the final set is
+    /// applied as the next session's suggestion (see PplProgramService) and only sticks once that weight is logged.
     /// One-off swaps and bodyweight exercises leave the plan untouched.
     /// </summary>
     private static void CarryWeightForward(PplSessionExercise exercise)

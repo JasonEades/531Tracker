@@ -538,8 +538,10 @@ public sealed class WorkoutExportTests
         Assert.False(await context.PplExerciseSlots.AnyAsync());
     }
 
-    [Fact]
-    public async Task PplWeightsCarryForwardFromManualAdjustmentsWithoutAutomaticIncrease()
+    [Theory]
+    [InlineData(true, 110)]
+    [InlineData(false, 105)]
+    public async Task PplNextSessionAddsFiveWhenEveryRepOfFinalSetWasHit(bool hitAllReps, double expectedNext)
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
@@ -564,12 +566,12 @@ public sealed class WorkoutExportTests
 
         await sessionService.UpdateSetWeightAsync(sets[0].Id, 105);
         foreach (var set in sets)
-            await sessionService.UpdateSetAsync(set.Id, 105, exercise.RepsMax, true);
+            await sessionService.UpdateSetAsync(set.Id, 105, hitAllReps || set != sets[^1] ? set.TargetReps : set.TargetReps - 1, true);
         await otherSessionService.UpdateSetAsync(sets[0].Id, 500, exercise.RepsMax, true);
         await sessionService.CompleteSessionAsync(week1.Id);
         context.ChangeTracker.Clear();
 
-        // Every set hit the top of the rep range, yet the weight is exactly what the user lifted — no auto increase.
+        // The plan keeps what the user actually lifted; the +5 is only the next session's suggestion.
         Assert.Equal(105, (await context.PplExerciseSlots.SingleAsync(s => s.Id == slot.Id)).CurrentWeight);
 
         for (var day = 0; day < 2; day++)
@@ -579,7 +581,7 @@ public sealed class WorkoutExportTests
 
         Assert.NotEqual(week1.Id, week2.Id);
         var next = await context.PplSessionExercises.SingleAsync(e => e.PplSessionId == week2.Id && e.PplExerciseSlotId == slot.Id);
-        Assert.Equal(105, next.SuggestedWeight);
+        Assert.Equal(expectedNext, next.SuggestedWeight);
     }
 
     [Theory]

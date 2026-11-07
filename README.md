@@ -135,7 +135,7 @@ Additional sets remain separate from programmed sets, stay attached to the histo
 - Accessory matching during PPL setup: names are matched fuzzily (plurals, hyphens, DB/BB/Ext/RDL/OHP abbreviations) while conflicting equipment or movement words are rejected (e.g. Leg Curl ≠ Dumbbell Curl); each exercise has a "Use weight from" picker listing likely matches first, and logged weights outside the PPL rep range are converted via e1RM
 - Exercise slots and session tracking; set weights (0–2000 lbs) and reps (0–100) are validated
 - Weeks advance by completed rotations (e.g. every 3 sessions on a 3-day split), so missed days never skip workouts
-- No automatic weight increases: you raise (or lower) weights yourself in the session, and the working weight you finish on — the last set's weight (checked-off sets first, otherwise any set you entered a weight for) — carries forward as the starting weight of its next session, so adjusting 30 → 45 → 55 mid-session starts you at 55 next time (one-off swaps and bodyweight exercises don't change the plan)
+- Hit every target rep on an exercise's final set and its next session suggests +5 lbs (shown as a hint during the session and again when the bumped session starts); the plan only adopts the new weight once you log it. Otherwise you raise (or lower) weights yourself in the session, and the working weight you finish on — the last set's weight (checked-off sets first, otherwise any set you entered a weight for) — carries forward as the starting weight of its next session, so adjusting 30 → 45 → 55 mid-session starts you at 55 next time (one-off swaps and bodyweight exercises don't change the plan)
 - Remove a set with **✕** (at least one set stays; remaining sets renumber) or add one back with **+ Add set** while the session is open; this only changes the current session
 - Per-exercise estimated 1RM on the session page, plus estimated 1RM history for compound exercises on the dashboard
 - Completed-session history and volume statistics, viewable for any program
@@ -189,7 +189,7 @@ Planned follow-ups (stable exercise identity on logged sets, and a guided 5/3/1 
 │   ├── WorkoutDestination      # Picks where the Workout nav tab (/workout) lands (5/3/1 or PPL)
 │   ├── PplProgramService       # PPL program management
 │   ├── PplSessionService       # PPL session tracking
-│   ├── PplProgressionService   # PPL e1RM (no automatic progression)
+│   ├── PplProgressionService   # PPL e1RM
 │   ├── PplExerciseSwapService  # Same-muscle and generic-accessory PPL swaps (one-off or permanent) and session-only added exercises (no plan slot)
 │   ├── ExerciseLibraryService  # Curated and account-private exercise definitions
 │   ├── EstimatedStrengthService # User-scoped e1RM used to seed 5/3/1 and PPL weights
@@ -411,7 +411,7 @@ The test project uses xUnit and covers the critical workout/export paths, includ
 - PPL weekly templates, accessory persistence, and estimated-1RM weight derivation
 - PPL program deletion with existing sessions and cross-user delete isolation
 - First-cycle/program weight seeding from the most recent previous 5/3/1 cycle or PPL program
-- PPL weight carry-forward (final mid-session weight adjustment seeds the next session whether or not sets are checked off, no automatic increase, user isolation), rotation-based week numbering, and set-value validation
+- PPL weight carry-forward (final mid-session weight adjustment seeds the next session whether or not sets are checked off, +5 lbs suggested after hitting every rep of the final set, user isolation), rotation-based week numbering, and set-value validation
 - PPL set removal/addition (renumbering, at least one set, open sessions only, cross-user isolation)
 - PPL week plan: starting days in any order, replacing untouched open sessions, blocking switches after sets are logged, rejecting days already done this week, and cross-user isolation
 - PPL program overview: current, upcoming (default vs. customized), and past weeks, no sessions created by viewing, and cross-user isolation
