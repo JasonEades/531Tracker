@@ -318,11 +318,11 @@ else
             }
             @if (hitAll is not null)
             {
-                <div class="ppl-progress-hint">💪 Every rep on your last set — next time starts at <strong>@DisplayWeight(hitAll.ActualWeight + PplSessionService.ProgressionStep) lbs</strong></div>
+                <div class="ppl-progress-hint">💪 Every rep on today's final set — next session starts at <strong>@DisplayWeight(hitAll.ActualWeight + PplSessionService.ProgressionStep) lbs</strong></div>
             }
             else if (bumped)
             {
-                <div class="ppl-progress-hint">⬆ Up @DisplayWeight(PplSessionService.ProgressionStep) lbs — you hit every rep on your last set last time</div>
+                <div class="ppl-progress-hint">⬆ +@DisplayWeight(PplSessionService.ProgressionStep) lbs today — last session (@prevFinal!.OccurredOn.ToString("MMM d")) you hit every rep on your final set: <strong>@prevFinal.Reps × @DisplayWeight(prevFinal.Weight) lbs</strong></div>
             }
             @if (session.Status != WorkoutStatus.Completed)
             {
