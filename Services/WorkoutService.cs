@@ -14,6 +14,8 @@ public interface IWorkoutService
     Task StartWorkoutAsync(int workoutId);
     Task CompleteWorkoutAsync(int workoutId);
     Task ReopenWorkoutAsync(int workoutId);
+    /// <summary>Closes an open workout without training it (e.g. injury), clearing anything logged so it never counts as lifted.</summary>
+    Task SkipWorkoutAsync(int workoutId);
     Task<Workout?> GetNextIncompleteWorkoutAsync();
     Task UpdateWorkoutBarAsync(int workoutId, int? barId);
     Task UpdateWorkoutNotesAsync(int workoutId, string? notes);
@@ -180,8 +182,35 @@ public class WorkoutService(AppDbContext db, ICurrentUserService userContext) : 
         {
             workout.Status = WorkoutStatus.InProgress;
             workout.CompletedAt = null;
+            workout.IsSkipped = false;
             await db.SaveChangesAsync();
         }
+    }
+
+    public async Task SkipWorkoutAsync(int workoutId)
+    {
+        var userId = await userContext.GetUserIdAsync();
+        var workout = await db.Workouts
+            .Include(w => w.Sets)
+            .Include(w => w.WorkoutAccessories)
+            .FirstOrDefaultAsync(w => w.Id == workoutId && w.Week.Cycle.UserId == userId);
+        if (workout is null || workout.Status == WorkoutStatus.Completed) return;
+
+        foreach (var set in workout.Sets.Where(s => s.IsAdditional).ToList())
+            db.WorkoutSets.Remove(set);
+        foreach (var set in workout.Sets.Where(s => !s.IsAdditional))
+        {
+            set.IsCompleted = false;
+            set.ActualWeight = null;
+            set.ActualReps = null;
+        }
+        foreach (var accessory in workout.WorkoutAccessories)
+            accessory.IsCompleted = false;
+
+        workout.Status = WorkoutStatus.Completed;
+        workout.IsSkipped = true;
+        workout.CompletedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync();
     }
 
     public async Task<Workout?> GetNextIncompleteWorkoutAsync()

@@ -10,6 +10,11 @@ public interface IPplSessionService
     Task StartSessionAsync(int sessionId);
     Task CompleteSessionAsync(int sessionId);
     Task ReopenSessionAsync(int sessionId);
+    /// <summary>
+    /// Closes an open session without training it (e.g. injury): clears any logged sets, restores plan weights it
+    /// carried forward, and counts toward the week so the rotation moves on. A skip also holds the next session's weight.
+    /// </summary>
+    Task SkipSessionAsync(int sessionId);
     Task UpdateSessionDateAsync(int sessionId, DateTime occurredOn);
     Task UpdateRestSecondsAsync(int sessionId, int restSeconds);
     Task UpdateSessionNotesAsync(int sessionId, string? notes);
@@ -161,8 +166,54 @@ public class PplSessionService(AppDbContext db, ICurrentUserService userContext)
         {
             session.Status = WorkoutStatus.InProgress;
             session.CompletedAt = null;
+            session.IsSkipped = false;
             await db.SaveChangesAsync();
         }
+    }
+
+    public async Task SkipSessionAsync(int sessionId)
+    {
+        var userId = await userContext.GetUserIdAsync();
+        var session = await db.PplSessions
+            .Include(s => s.Exercises)
+                .ThenInclude(e => e.Sets)
+            .Include(s => s.Exercises)
+                .ThenInclude(e => e.ExerciseSlot)
+            .FirstOrDefaultAsync(s => s.Id == sessionId && s.Program.UserId == userId);
+        if (session is null || session.Status == WorkoutStatus.Completed) return;
+
+        // Undo any plan weight this session carried forward, restoring the last weight actually trained.
+        foreach (var exercise in session.Exercises)
+        {
+            var slot = exercise.ExerciseSlot;
+            if (slot is null || slot.IsBodyweight || exercise.IsOneOffSwap
+                || !exercise.Sets.Any(s => s.ActualWeight is > 0))
+                continue;
+            var name = exercise.ExerciseName.ToLower();
+            var lastTrained = await db.PplSessionSets.AsNoTracking()
+                .Where(s => s.IsCompleted && s.ActualWeight > 0
+                    && s.SessionExercise.PplSessionId != session.Id
+                    && s.SessionExercise.Session.Program.UserId == userId
+                    && !s.SessionExercise.Session.IsSkipped
+                    && s.SessionExercise.ExerciseName.ToLower() == name)
+                .OrderByDescending(s => s.SessionExercise.Session.OccurredOn)
+                .ThenByDescending(s => s.SessionExercise.PplSessionId)
+                .ThenByDescending(s => s.SetNumber)
+                .Select(s => s.ActualWeight)
+                .FirstOrDefaultAsync();
+            slot.CurrentWeight = lastTrained ?? exercise.SuggestedWeight;
+        }
+
+        foreach (var set in session.Exercises.SelectMany(e => e.Sets))
+        {
+            set.IsCompleted = false;
+            set.ActualWeight = null;
+            set.ActualReps = null;
+        }
+        session.Status = WorkoutStatus.Completed;
+        session.IsSkipped = true;
+        session.CompletedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync();
     }
 
     public async Task UpdateSetAsync(int setId, double? actualWeight, int? actualReps, bool isCompleted)

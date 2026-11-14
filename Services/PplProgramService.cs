@@ -602,6 +602,7 @@ public class PplProgramService(
     /// <summary>
     /// Weighted plan exercises whose most recent earlier PPL session ended with every target rep at the plan's
     /// current weight; the new session suggests that weight + <see cref="PplSessionService.ProgressionStep"/>.
+    /// A skipped latest session holds the weight instead.
     /// </summary>
     private async Task<HashSet<int>> FindProgressedSlotIdsAsync(string userId, List<PplExerciseSlot> slots)
     {
@@ -614,8 +615,8 @@ public class PplProgramService(
             .Where(e => e.Session.Program.UserId == userId
                 && e.Session.Status != WorkoutStatus.NotStarted
                 && names.Contains(e.ExerciseName.ToLower())
-                && e.Sets.Any(s => s.IsCompleted))
-            .Select(e => new { e.ExerciseName, e.Session.OccurredOn, e.PplSessionId, e.Sets })
+                && (e.Session.IsSkipped || e.Sets.Any(s => s.IsCompleted)))
+            .Select(e => new { e.ExerciseName, e.Session.OccurredOn, e.PplSessionId, e.Session.IsSkipped, e.Sets })
             .ToListAsync();
         var latestByName = earlier
             .GroupBy(e => e.ExerciseName.ToLowerInvariant())
@@ -624,7 +625,7 @@ public class PplProgramService(
         var result = new HashSet<int>();
         foreach (var slot in weighted)
         {
-            if (!latestByName.TryGetValue(slot.ExerciseName.ToLowerInvariant(), out var latest)) continue;
+            if (!latestByName.TryGetValue(slot.ExerciseName.ToLowerInvariant(), out var latest) || latest.IsSkipped) continue;
             // Only progress from the weight the plan carries now, so a manual change since then wins.
             if (PplSessionService.FinalSetHitAllReps(latest.Sets) is { ActualWeight: double w }
                 && Math.Abs(w - slot.CurrentWeight!.Value) < 0.01)

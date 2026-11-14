@@ -226,7 +226,7 @@ else
                                 <span class="status-dot @GetStatusClass(wo.Status)"></span>
                                 <div>
                                     <div class="workout-name">@GetLiftDisplayName(wo.MainLiftType)</div>
-                                    <div class="workout-meta">@GetStatusLabel(wo.Status)</div>
+                                    <div class="workout-meta">@(wo.IsSkipped ? "Skipped" : GetStatusLabel(wo.Status))</div>
                                 </div>
                             </div>
                             <div class="flex items-center gap-2">

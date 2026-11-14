@@ -44,7 +44,7 @@ public sealed class DashboardAnalyticsService(
             .FirstOrDefaultAsync();
 
         var workouts = await db.Workouts.AsNoTracking()
-            .Where(w => w.Week.Cycle.UserId == userId && w.Status == WorkoutStatus.Completed && w.OccurredOn >= historyStart)
+            .Where(w => w.Week.Cycle.UserId == userId && w.Status == WorkoutStatus.Completed && !w.IsSkipped && w.OccurredOn >= historyStart)
             .Select(w => new WorkoutRow
             {
                 Date = w.OccurredOn,
@@ -72,7 +72,7 @@ public sealed class DashboardAnalyticsService(
             .ToListAsync();
 
         var pplSessionHeaders = await db.PplSessions.AsNoTracking()
-            .Where(s => s.Program.UserId == userId && s.Status == WorkoutStatus.Completed && s.OccurredOn >= historyStart)
+            .Where(s => s.Program.UserId == userId && s.Status == WorkoutStatus.Completed && !s.IsSkipped && s.OccurredOn >= historyStart)
             .Select(s => new { s.Id, s.OccurredOn })
             .ToListAsync();
 

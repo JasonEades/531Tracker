@@ -386,7 +386,11 @@ else
                     <div class="history-session-name">@s.DayTemplate.Name</div>
                     <div class="history-session-date">
                         @((s.CompletedAt ?? s.OccurredOn).ToLocalTime().ToString("ddd, MMM d"))
-                        @if (s.Status != WorkoutStatus.Completed)
+                        @if (s.IsSkipped)
+                        {
+                            <span> · Skipped</span>
+                        }
+                        else if (s.Status != WorkoutStatus.Completed)
                         {
                             <span> · @(s.Status == WorkoutStatus.InProgress ? "In progress" : "Not started")</span>
                         }

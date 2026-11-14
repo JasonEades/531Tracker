@@ -1857,6 +1857,9 @@ namespace FiveThreeOneTracker.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<bool>("IsSkipped")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("Notes")
                         .HasColumnType("text");
 
@@ -2251,6 +2254,9 @@ namespace FiveThreeOneTracker.Migrations
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsSkipped")
+                        .HasColumnType("boolean");
 
                     b.Property<string>("MainLiftType")
                         .IsRequired()

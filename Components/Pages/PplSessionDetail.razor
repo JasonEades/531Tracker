@@ -34,7 +34,7 @@ else
                 <h1>@session.DayTemplate.Name</h1>
                 <div class="workout-meta-line">
                     @session.Program.Name
-                    <span class="badge @GetStatusBadgeClass(session.Status) ml-1">@GetStatusLabel(session.Status)</span>
+                    <span class="badge @(session.IsSkipped ? "badge-muted" : GetStatusBadgeClass(session.Status)) ml-1">@(session.IsSkipped ? "Skipped" : GetStatusLabel(session.Status))</span>
                     <span class="badge @GetDayTypeBadge(session.DayTemplate.DayType) ml-1">@session.DayTemplate.DayType</span>
                 </div>
             </div>
@@ -43,6 +43,21 @@ else
                 @if (session.Status == WorkoutStatus.NotStarted)
                 {
                     <button class="btn btn-primary" @onclick="StartSession">▶ Start</button>
+                }
+                @if (session.Status != WorkoutStatus.Completed)
+                {
+                    @if (confirmSkip)
+                    {
+                        <span class="skip-confirm">Skip and clear anything logged?
+                            <button class="btn btn-danger btn-sm" @onclick="SkipSession">Skip</button>
+                            <button class="btn btn-ghost btn-sm" @onclick="() => confirmSkip = false">Cancel</button>
+                        </span>
+                    }
+                    else
+                    {
+                        <button class="btn btn-outline btn-sm" title="Close this workout without training (e.g. injury) — no sets logged, no weight increase"
+                                @onclick="() => confirmSkip = true">⏭ Skip</button>
+                    }
                 }
                 @if (session.Status == WorkoutStatus.Completed)
                 {
@@ -705,6 +720,16 @@ else
     {
         StopRestTimer();
         await SessionService.ReopenSessionAsync(SessionId);
+        await LoadSession();
+    }
+
+    private bool confirmSkip;
+
+    private async Task SkipSession()
+    {
+        confirmSkip = false;
+        StopRestTimer();
+        await SessionService.SkipSessionAsync(SessionId);
         await LoadSession();
     }
 

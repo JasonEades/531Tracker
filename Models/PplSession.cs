@@ -12,6 +12,9 @@ public class PplSession
 
     public WorkoutStatus Status { get; set; } = WorkoutStatus.NotStarted;
 
+    /// <summary>Closed without training (e.g. injury): counts toward the rotation, but logs no sets and never drives progression.</summary>
+    public bool IsSkipped { get; set; }
+
     public int RestSeconds { get; set; } = 90;
 
     public int? PplWeekId { get; set; }

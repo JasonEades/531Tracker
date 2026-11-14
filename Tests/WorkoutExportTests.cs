@@ -584,6 +584,64 @@ public sealed class WorkoutExportTests
         Assert.Equal(expectedNext, next.SuggestedWeight);
     }
 
+    [Fact]
+    public async Task SkippedPplSessionClearsLogsRestoresPlanWeightAndHoldsNextWeight()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options;
+
+        await using var context = new AppDbContext(options);
+        await context.Database.EnsureCreatedAsync();
+
+        var user = new TestCurrentUserService("owner");
+        var programService = CreatePplProgramService(context, user);
+        var sessionService = new PplSessionService(context, user);
+        var otherSessionService = new PplSessionService(context, new TestCurrentUserService("other"));
+
+        var program = await programService.CreateProgramAsync("PPL", 3);
+        var details = await programService.GetProgramWithDetailsAsync(program.Id);
+        var slot = details!.DayTemplates.OrderBy(d => d.OrderInWeek).First().ExerciseSlots.First(s => !s.IsBodyweight);
+        await programService.ConfigureStartingWeightsAsync(program.Id, new Dictionary<int, double?> { [slot.Id] = 100 });
+
+        async Task FinishRestOfWeek()
+        {
+            for (var day = 0; day < 2; day++)
+                await sessionService.CompleteSessionAsync((await programService.GetOrCreateNextSessionAsync(program.Id)).Id);
+        }
+
+        var week1 = await programService.GetOrCreateNextSessionAsync(program.Id);
+        foreach (var set in (await sessionService.GetSessionWithDetailsAsync(week1.Id))!.Exercises.Single(e => e.PplExerciseSlotId == slot.Id).Sets)
+            await sessionService.UpdateSetAsync(set.Id, 100, set.TargetReps, true);
+        await sessionService.CompleteSessionAsync(week1.Id);
+        await FinishRestOfWeek();
+
+        // Week 2 starts bumped to 105; one set gets logged (carrying 105 into the plan) before the injury skip.
+        var week2 = await programService.GetOrCreateNextSessionAsync(program.Id);
+        var week2Exercise = (await sessionService.GetSessionWithDetailsAsync(week2.Id))!.Exercises.Single(e => e.PplExerciseSlotId == slot.Id);
+        Assert.Equal(105, week2Exercise.SuggestedWeight);
+        var firstSet = week2Exercise.Sets.OrderBy(s => s.SetNumber).First();
+        await sessionService.UpdateSetAsync(firstSet.Id, 105, firstSet.TargetReps, true);
+        await otherSessionService.SkipSessionAsync(week2.Id);
+        Assert.False((await context.PplSessions.AsNoTracking().SingleAsync(s => s.Id == week2.Id)).IsSkipped);
+
+        await sessionService.SkipSessionAsync(week2.Id);
+        context.ChangeTracker.Clear();
+
+        var skipped = await context.PplSessions.Include(s => s.Exercises).ThenInclude(e => e.Sets).SingleAsync(s => s.Id == week2.Id);
+        Assert.True(skipped.IsSkipped);
+        Assert.Equal(WorkoutStatus.Completed, skipped.Status);
+        Assert.All(skipped.Exercises.SelectMany(e => e.Sets), s => Assert.True(!s.IsCompleted && s.ActualWeight is null && s.ActualReps is null));
+        Assert.Equal(100, (await context.PplExerciseSlots.SingleAsync(s => s.Id == slot.Id)).CurrentWeight);
+
+        // The skip closes the day for the rotation and holds the weight instead of bumping again.
+        await FinishRestOfWeek();
+        var week3 = await programService.GetOrCreateNextSessionAsync(program.Id);
+        context.ChangeTracker.Clear();
+        Assert.Equal(3, (await context.PplSessions.Include(s => s.Week).SingleAsync(s => s.Id == week3.Id)).Week!.WeekNumber);
+        Assert.Equal(100, (await context.PplSessionExercises.SingleAsync(e => e.PplSessionId == week3.Id && e.PplExerciseSlotId == slot.Id)).SuggestedWeight);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

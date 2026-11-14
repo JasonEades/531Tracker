@@ -37,7 +37,7 @@ else
                 <h1>@GetLiftDisplayName(workout.MainLiftType) Day</h1>
                 <div class="workout-meta-line">
                     @workout.Week.Cycle.Name · Week @((int)workout.Week.WeekNumber)
-                    <span class="badge @GetStatusBadgeClass(workout.Status) ml-1">@GetStatusLabel(workout.Status)</span>
+                    <span class="badge @(workout.IsSkipped ? "badge-muted" : GetStatusBadgeClass(workout.Status)) ml-1">@(workout.IsSkipped ? "Skipped" : GetStatusLabel(workout.Status))</span>
                 </div>
             </div>
             <div class="workout-actions">
@@ -52,6 +52,21 @@ else
                 @if (workout.Status == WorkoutStatus.NotStarted)
                 {
                     <button class="btn btn-primary" @onclick="StartWorkout">▶ Start</button>
+                }
+                @if (workout.Status != WorkoutStatus.Completed)
+                {
+                    @if (confirmSkip)
+                    {
+                        <span class="skip-confirm">Skip and clear anything logged?
+                            <button class="btn btn-danger btn-sm" @onclick="SkipWorkout">Skip</button>
+                            <button class="btn btn-ghost btn-sm" @onclick="() => confirmSkip = false">Cancel</button>
+                        </span>
+                    }
+                    else
+                    {
+                        <button class="btn btn-outline btn-sm" title="Close this workout without training (e.g. injury) — no sets logged"
+                                @onclick="() => confirmSkip = true">⏭ Skip</button>
+                    }
                 }
                 @if (workout.Status == WorkoutStatus.Completed)
                 {
@@ -850,6 +865,16 @@ else
     {
         StopRestTimer();
         await WorkoutService.ReopenWorkoutAsync(WorkoutId);
+        await LoadWorkout();
+    }
+
+    private bool confirmSkip;
+
+    private async Task SkipWorkout()
+    {
+        confirmSkip = false;
+        StopRestTimer();
+        await WorkoutService.SkipWorkoutAsync(WorkoutId);
         await LoadWorkout();
     }
 

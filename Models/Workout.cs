@@ -11,6 +11,9 @@ public class Workout
 
     public WorkoutStatus Status { get; set; } = WorkoutStatus.NotStarted;
 
+    /// <summary>Closed without training (e.g. injury): completes its slot in the cycle but logs no sets.</summary>
+    public bool IsSkipped { get; set; }
+
     public int RestSeconds { get; set; } = 90;
 
     public DateTime OccurredOn { get; set; } = DateTime.UtcNow;
