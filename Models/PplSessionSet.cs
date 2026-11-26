@@ -9,6 +9,7 @@ public class PplSessionSet
 
     public int SetNumber { get; set; }
 
+    public bool IsExtraVolume { get; set; }
     public int TargetReps { get; set; }
 
     public int? ActualReps { get; set; }

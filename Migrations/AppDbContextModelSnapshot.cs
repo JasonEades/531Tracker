@@ -1967,6 +1967,9 @@ namespace FiveThreeOneTracker.Migrations
                     b.Property<bool>("IsCompleted")
                         .HasColumnType("boolean");
 
+                    b.Property<bool>("IsExtraVolume")
+                        .HasColumnType("boolean");
+
                     b.Property<int>("PplSessionExerciseId")
                         .HasColumnType("integer");
 

@@ -539,9 +539,11 @@ public sealed class WorkoutExportTests
     }
 
     [Theory]
-    [InlineData(true, 110)]
-    [InlineData(false, 105)]
-    public async Task PplNextSessionAddsFiveWhenEveryRepOfFinalSetWasHit(bool hitAllReps, double expectedNext)
+    [InlineData(true, true, false, 110)]
+    [InlineData(false, true, true, 105)]
+    [InlineData(true, false, true, 105)]
+    public async Task PplNextSessionProgressesFromFinalWorkingSetOnly(
+        bool hitAllReps, bool finishedFinalSet, bool hitExtraReps, double expectedNext)
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
@@ -565,9 +567,18 @@ public sealed class WorkoutExportTests
         var sets = exercise.Sets.OrderBy(s => s.SetNumber).ToList();
 
         await sessionService.UpdateSetWeightAsync(sets[0].Id, 105);
-        foreach (var set in sets)
-            await sessionService.UpdateSetAsync(set.Id, 105, hitAllReps || set != sets[^1] ? set.TargetReps : set.TargetReps - 1, true);
-        await otherSessionService.UpdateSetAsync(sets[0].Id, 500, exercise.RepsMax, true);
+        foreach (var set in sets.Take(sets.Count - 1))
+            await sessionService.UpdateSetAsync(set.Id, 105, set.TargetReps, true);
+        var final = sets[^1];
+        if (finishedFinalSet)
+            await sessionService.UpdateSetAsync(final.Id, 105, hitAllReps ? final.TargetReps : final.TargetReps - 1, true);
+
+        var firstExtra = (await sessionService.AddSetAsync(exercise.Id))!;
+        var lastExtra = (await sessionService.AddSetAsync(exercise.Id))!;
+        await sessionService.UpdateSetWeightAsync(firstExtra.Id, 80);
+        await sessionService.UpdateSetAsync(firstExtra.Id, 80, firstExtra.TargetReps, true);
+        await sessionService.UpdateSetAsync(lastExtra.Id, 80, hitExtraReps ? lastExtra.TargetReps : lastExtra.TargetReps - 1, true);
+        await otherSessionService.UpdateSetAsync(lastExtra.Id, 500, lastExtra.TargetReps, true);
         await sessionService.CompleteSessionAsync(week1.Id);
         context.ChangeTracker.Clear();
 
@@ -580,12 +591,31 @@ public sealed class WorkoutExportTests
         context.ChangeTracker.Clear();
 
         Assert.NotEqual(week1.Id, week2.Id);
-        var next = await context.PplSessionExercises.SingleAsync(e => e.PplSessionId == week2.Id && e.PplExerciseSlotId == slot.Id);
+        var next = await context.PplSessionExercises.Include(e => e.Sets)
+            .SingleAsync(e => e.PplSessionId == week2.Id && e.PplExerciseSlotId == slot.Id);
         Assert.Equal(expectedNext, next.SuggestedWeight);
+        Assert.Equal(sets.Count, next.Sets.Count);
+        Assert.All(next.Sets, set => Assert.False(set.IsExtraVolume));
+
+        var history = await sessionService.GetPreviousSetsAsync(week2.Id);
+        Assert.Equal(80, history[next.Id][lastExtra.SetNumber].Weight);
+        var progression = await sessionService.GetPreviousProgressionSetsAsync(week2.Id);
+        if (expectedNext == 110)
+        {
+            Assert.Equal(final.SetNumber, progression[next.Id].SetNumber);
+            Assert.Equal(105, progression[next.Id].Weight);
+        }
+        else
+        {
+            Assert.False(progression.ContainsKey(next.Id));
+        }
+        Assert.Empty(await otherSessionService.GetPreviousProgressionSetsAsync(week2.Id));
     }
 
-    [Fact]
-    public async Task SkippedPplSessionClearsLogsRestoresPlanWeightAndHoldsNextWeight()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SkippedPplSessionClearsLogsRestoresPlanWeightAndHoldsNextWeight(bool loggedWorkingSet)
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
@@ -611,8 +641,11 @@ public sealed class WorkoutExportTests
         }
 
         var week1 = await programService.GetOrCreateNextSessionAsync(program.Id);
-        foreach (var set in (await sessionService.GetSessionWithDetailsAsync(week1.Id))!.Exercises.Single(e => e.PplExerciseSlotId == slot.Id).Sets)
+        var week1Exercise = (await sessionService.GetSessionWithDetailsAsync(week1.Id))!.Exercises.Single(e => e.PplExerciseSlotId == slot.Id);
+        foreach (var set in week1Exercise.Sets)
             await sessionService.UpdateSetAsync(set.Id, 100, set.TargetReps, true);
+        var week1Extra = (await sessionService.AddSetAsync(week1Exercise.Id))!;
+        await sessionService.UpdateSetAsync(week1Extra.Id, 75, week1Extra.TargetReps, true);
         await sessionService.CompleteSessionAsync(week1.Id);
         await FinishRestOfWeek();
 
@@ -621,7 +654,12 @@ public sealed class WorkoutExportTests
         var week2Exercise = (await sessionService.GetSessionWithDetailsAsync(week2.Id))!.Exercises.Single(e => e.PplExerciseSlotId == slot.Id);
         Assert.Equal(105, week2Exercise.SuggestedWeight);
         var firstSet = week2Exercise.Sets.OrderBy(s => s.SetNumber).First();
-        await sessionService.UpdateSetAsync(firstSet.Id, 105, firstSet.TargetReps, true);
+        if (loggedWorkingSet)
+            await sessionService.UpdateSetAsync(firstSet.Id, 105, firstSet.TargetReps, true);
+        var extra = (await sessionService.AddSetAsync(week2Exercise.Id))!;
+        await sessionService.UpdateSetWeightAsync(extra.Id, 80);
+        await sessionService.UpdateSetAsync(extra.Id, 80, extra.TargetReps, true);
+        Assert.Equal(loggedWorkingSet ? 105 : 100, (await context.PplExerciseSlots.SingleAsync(s => s.Id == slot.Id)).CurrentWeight);
         await otherSessionService.SkipSessionAsync(week2.Id);
         Assert.False((await context.PplSessions.AsNoTracking().SingleAsync(s => s.Id == week2.Id)).IsSkipped);
 
@@ -665,12 +703,9 @@ public sealed class WorkoutExportTests
         var session = await programService.GetOrCreateNextSessionAsync(program.Id);
         var exercise = (await sessionService.GetSessionWithDetailsAsync(session.Id))!.Exercises.Single(e => e.PplExerciseSlotId == slot.Id);
         var sets = exercise.Sets.OrderBy(s => s.SetNumber).ToList();
-        while (sets.Count < 4)
-            sets.Add((await sessionService.AddSetAsync(exercise.Id))!);
-
         await sessionService.UpdateSetWeightAsync(sets[0].Id, 30);
         await sessionService.UpdateSetWeightAsync(sets[1].Id, 45);
-        await sessionService.UpdateSetWeightAsync(sets[3].Id, 55);
+        await sessionService.UpdateSetWeightAsync(sets[^1].Id, 55);
         if (tickSets)
             foreach (var set in sets)
                 await sessionService.UpdateSetAsync(set.Id, (await context.PplSessionSets.SingleAsync(s => s.Id == set.Id)).ActualWeight, exercise.RepsMax, true);
@@ -681,7 +716,7 @@ public sealed class WorkoutExportTests
 
         // Lowering the weight mid-session carries the lower working weight forward too.
         await sessionService.ReopenSessionAsync(session.Id);
-        await sessionService.UpdateSetWeightAsync(sets[3].Id, 50);
+        await sessionService.UpdateSetWeightAsync(sets[^1].Id, 50);
         context.ChangeTracker.Clear();
         Assert.Equal(50, (await context.PplExerciseSlots.SingleAsync(s => s.Id == slot.Id)).CurrentWeight);
     }
@@ -892,11 +927,29 @@ public sealed class WorkoutExportTests
 
         var added = await sessionService.AddSetAsync(exercise.Id);
         Assert.Equal(2, added!.SetNumber);
+        var secondExtra = (await sessionService.AddSetAsync(exercise.Id))!;
+        Assert.True(await sessionService.RemoveSetAsync(added.Id));
+        context.ChangeTracker.Clear();
+        var renumbered = await context.PplSessionSets.SingleAsync(s => s.Id == secondExtra.Id);
+        Assert.Equal(2, renumbered.SetNumber);
+        Assert.True(renumbered.IsExtraVolume);
+        Assert.Equal(1, (await context.PplSessionExercises.SingleAsync(e => e.Id == exercise.Id)).TargetSets);
+
+        Assert.True(await sessionService.RemoveSetAsync(remaining[0].Id));
+        await sessionService.UpdateSetWeightAsync(secondExtra.Id, 80);
+        await sessionService.UpdateSetAsync(secondExtra.Id, 80, secondExtra.TargetReps, true);
+        context.ChangeTracker.Clear();
+        var extraOnlyExercise = await context.PplSessionExercises.Include(e => e.Sets).Include(e => e.ExerciseSlot)
+            .SingleAsync(e => e.Id == exercise.Id);
+        Assert.Equal(0, extraOnlyExercise.TargetSets);
+        Assert.Null(extraOnlyExercise.ExerciseSlot!.CurrentWeight);
+        Assert.Null(PplSessionService.FinalSetHitAllReps(extraOnlyExercise.Sets));
+        Assert.Equal(1, Assert.Single(extraOnlyExercise.Sets).SetNumber);
         context.ChangeTracker.Clear();
 
         await sessionService.CompleteSessionAsync(session.Id);
         context.ChangeTracker.Clear();
-        await Assert.ThrowsAsync<InvalidOperationException>(() => sessionService.RemoveSetAsync(added.Id));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => sessionService.RemoveSetAsync(secondExtra.Id));
         await Assert.ThrowsAsync<InvalidOperationException>(() => sessionService.AddSetAsync(exercise.Id));
     }
 

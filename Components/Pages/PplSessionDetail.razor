@@ -140,7 +140,10 @@ else
                 <div>
                     <div class="ppl-exercise-name">@exercise.ExerciseName</div>
                     <div class="ppl-exercise-meta">
-                        <span class="badge badge-muted">@exercise.TargetSets×@exercise.RepsMin–@exercise.RepsMax</span>
+                        @if (exercise.TargetSets > 0)
+                        {
+                            <span class="badge badge-muted">@exercise.TargetSets×@exercise.RepsMin–@exercise.RepsMax</span>
+                        }
                         @if (exercise.EffectiveMuscleGroup is MuscleGroup muscleGroup)
                         {
                             <span class="badge @GetMuscleGroupBadge(muscleGroup)">@muscleGroup</span>
@@ -257,6 +260,10 @@ else
                 <div class="set-card @(set.IsCompleted ? "completed-set" : "")">
                     <div class="set-num">@set.SetNumber</div>
                     <div class="set-info">
+                        @if (set.IsExtraVolume)
+                        {
+                            <div class="set-reps-label">Extra set</div>
+                        }
                         <div class="set-weight-label">
                     @DisplayWeight(set.ActualWeight ?? exercise.SuggestedWeight) <span class="set-unit">lbs</span>
                         </div>
@@ -324,24 +331,24 @@ else
                 </div>
             }
             @{
-                var hitAll = !exercise.EffectiveIsBodyweight && exercise.ExerciseSlot is not null && !exercise.IsOneOffSwap
-                    ? PplSessionService.FinalSetHitAllReps(exercise.Sets) : null;
-                var prevFinal = previousSets.TryGetValue(exercise.Id, out var prevForExercise) && prevForExercise.Count > 0
-                    ? prevForExercise.MaxBy(p => p.Key).Value : null;
-                var bumped = hitAll is null && prevFinal is { Source: null, Weight: double pw } && exercise.SuggestedWeight is double sw
-                    && Math.Abs(sw - pw - PplSessionService.ProgressionStep) < 0.01;
+                var canProgress = !exercise.EffectiveIsBodyweight && exercise.ExerciseSlot is not null && !exercise.IsOneOffSwap;
+                var hitAll = canProgress ? PplSessionService.FinalSetHitAllReps(exercise.Sets) : null;
+                var prevFinal = previousProgressionSets.GetValueOrDefault(exercise.Id);
+                var bumped = canProgress && hitAll is null && prevFinal?.Weight is double pw
+                    && exercise.SuggestedWeight is double sw && sw > pw
+                    && Math.Abs(sw - Math.Min(pw + PplSessionService.ProgressionStep, PplSessionService.MaxWeight)) < 0.01;
             }
-            @if (hitAll is not null)
+            @if (hitAll?.ActualWeight is double workWeight && workWeight < PplSessionService.MaxWeight)
             {
-                <div class="ppl-progress-hint">💪 Every rep on today's final set — next session starts at <strong>@DisplayWeight(hitAll.ActualWeight + PplSessionService.ProgressionStep) lbs</strong></div>
+                <div class="ppl-progress-hint">💪 You hit every rep on your final working set. Next session suggestion is <strong>@DisplayWeight(Math.Min(workWeight + PplSessionService.ProgressionStep, PplSessionService.MaxWeight)) lbs</strong>.</div>
             }
             else if (bumped)
             {
-                <div class="ppl-progress-hint">⬆ +@DisplayWeight(PplSessionService.ProgressionStep) lbs today — last session (@prevFinal!.OccurredOn.ToString("MMM d")) you hit every rep on your final set: <strong>@prevFinal.Reps × @DisplayWeight(prevFinal.Weight) lbs</strong></div>
+                <div class="ppl-progress-hint">⬆ +@DisplayWeight(exercise.SuggestedWeight - prevFinal!.Weight) lbs today. On @prevFinal.OccurredOn.ToString("MMM d"), you hit every rep on your final working set at <strong>@prevFinal.Reps × @DisplayWeight(prevFinal.Weight) lbs</strong>.</div>
             }
             @if (session.Status != WorkoutStatus.Completed)
             {
-                <button class="btn btn-ghost btn-sm" @onclick="() => AddSet(exercise)">+ Add set</button>
+                <button class="btn btn-ghost btn-sm" @onclick="() => AddSet(exercise)">+ Add extra set</button>
             }
 
         </div>
@@ -440,6 +447,7 @@ else
     private Timer? restTimer;
     private Dictionary<(double Weight, double BarWeight), List<PlateLoadingResult>> plateMap = [];
     private Dictionary<int, Dictionary<int, PplPreviousSet>> previousSets = [];
+    private Dictionary<int, PplPreviousSet> previousProgressionSets = [];
     private Dictionary<int, IReadOnlyList<PplPreviousSet>> sameWeightHistory = [];
 
     /// <summary>Most recent earlier result for this set number at the set's current weight (any weight for bodyweight).</summary>
@@ -620,6 +628,7 @@ else
     {
         session = await SessionService.GetSessionWithDetailsAsync(SessionId);
         previousSets = session is null ? [] : await SessionService.GetPreviousSetsAsync(SessionId);
+        previousProgressionSets = session is null ? [] : await SessionService.GetPreviousProgressionSetsAsync(SessionId);
         sameWeightHistory = session is null ? [] : await SessionService.GetSameWeightPreviousSetsAsync(SessionId);
         if (session is not null)
         {
@@ -740,7 +749,7 @@ else
             var updatedIds = (await SessionService.UpdateSetWeightAsync(set.Id, w)).ToHashSet();
             foreach (var s in exercise.Sets.Where(s => updatedIds.Contains(s.Id)))
                 s.ActualWeight = w;
-            if (!exercise.SuggestedWeight.HasValue && !exercise.EffectiveIsBodyweight
+            if (!set.IsExtraVolume && !exercise.SuggestedWeight.HasValue && !exercise.EffectiveIsBodyweight
                 && exercise.ExerciseSlot is not null && exercise.PplExerciseSlotId is int slotId && !exercise.IsOneOffSwap)
             {
                 await SessionService.SetStartingWeightAsync(slotId, w);
