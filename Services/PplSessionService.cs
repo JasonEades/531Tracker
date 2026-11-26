@@ -22,7 +22,7 @@ public interface IPplSessionService
     Task<IReadOnlyList<int>> UpdateSetWeightAsync(int setId, double weight);
     /// <summary>Removes a set from an open session (at least one set must remain) and renumbers the rest.</summary>
     Task<bool> RemoveSetAsync(int setId);
-    /// <summary>Appends a set to an open session exercise, copying the last set's target reps and weight.</summary>
+    /// <summary>Appends an extra volume set to an open session exercise, copying the last set's target reps and weight.</summary>
     Task<PplSessionSet?> AddSetAsync(int sessionExerciseId);
     Task SetStartingWeightAsync(int exerciseSlotId, double weight);
     /// <summary>Sets the bar used for plate loading (null = default bar) and remembers it for the plan exercise.</summary>
@@ -33,6 +33,7 @@ public interface IPplSessionService
     /// from the most recent earlier PPL session of the user that included an exercise with the same name.
     /// </summary>
     Task<Dictionary<int, Dictionary<int, PplPreviousSet>>> GetPreviousSetsAsync(int sessionId);
+    Task<Dictionary<int, PplPreviousSet>> GetPreviousProgressionSetsAsync(int sessionId);
     /// <summary>
     /// For each exercise in the session (keyed by session-exercise id), the most recent earlier completed PPL set
     /// for every distinct (set number, weight) pair, so a set can show the reps last achieved at the same weight.
@@ -43,17 +44,18 @@ public interface IPplSessionService
 public class PplSessionService(AppDbContext db, ICurrentUserService userContext) : IPplSessionService
 {
     public const double MaxWeight = 2000;
-    /// <summary>Weight added to the next session's suggestion after every target rep was hit on the final set.</summary>
+    /// <summary>Weight added to the next session's suggestion after every target rep was hit on the final working set.</summary>
     public const double ProgressionStep = 5;
 
     /// <summary>
-    /// The final completed set (with logged weight) when it reached its target reps — the signal to go up
+    /// The final working set when it was completed at a positive weight and reached its target reps. The next session adds
     /// <see cref="ProgressionStep"/> next session; otherwise null.
     /// </summary>
     public static PplSessionSet? FinalSetHitAllReps(IEnumerable<PplSessionSet> sets)
     {
-        var final = sets.Where(s => s.IsCompleted).OrderBy(s => s.SetNumber).LastOrDefault();
-        return final is { ActualWeight: > 0, ActualReps: int reps } && reps >= final.TargetReps ? final : null;
+        var final = sets.Where(s => !s.IsExtraVolume).MaxBy(s => s.SetNumber);
+        return final is { IsCompleted: true, ActualWeight: > 0, ActualReps: int reps }
+            && reps >= final.TargetReps ? final : null;
     }
     public const int MaxReps = 100;
 
@@ -187,11 +189,11 @@ public class PplSessionService(AppDbContext db, ICurrentUserService userContext)
         {
             var slot = exercise.ExerciseSlot;
             if (slot is null || slot.IsBodyweight || exercise.IsOneOffSwap
-                || !exercise.Sets.Any(s => s.ActualWeight is > 0))
+                || !exercise.Sets.Any(s => !s.IsExtraVolume && s.ActualWeight is > 0))
                 continue;
             var name = exercise.ExerciseName.ToLower();
             var lastTrained = await db.PplSessionSets.AsNoTracking()
-                .Where(s => s.IsCompleted && s.ActualWeight > 0
+                .Where(s => !s.IsExtraVolume && s.IsCompleted && s.ActualWeight > 0
                     && s.SessionExercise.PplSessionId != session.Id
                     && s.SessionExercise.Session.Program.UserId == userId
                     && !s.SessionExercise.Session.IsSkipped
@@ -235,13 +237,14 @@ public class PplSessionService(AppDbContext db, ICurrentUserService userContext)
             set.ActualWeight = actualWeight;
             set.ActualReps = actualReps;
             set.IsCompleted = isCompleted;
-            CarryWeightForward(set.SessionExercise);
+            if (!set.IsExtraVolume)
+                CarryWeightForward(set.SessionExercise);
             await db.SaveChangesAsync();
         }
     }
 
     /// <summary>
-    /// Makes the plan exercise's weight the working weight the user settled on — the weight of the last set
+    /// Carries forward the weight of the last working set
     /// (completed sets first, otherwise any set with an entered weight) — so the next session starts from it.
     /// Adjusting mid-session (e.g. 30 → 45 → 55) carries the final 55 forward, up or down.
     /// Weights here only change through the user's own edits; the +5 after hitting every rep on the final set is
@@ -254,7 +257,7 @@ public class PplSessionService(AppDbContext db, ICurrentUserService userContext)
         if (slot is null || slot.IsBodyweight || exercise.IsOneOffSwap)
             return;
 
-        var weighted = exercise.Sets.Where(s => s.ActualWeight is > 0).ToList();
+        var weighted = exercise.Sets.Where(s => !s.IsExtraVolume && s.ActualWeight is > 0).ToList();
         var source = weighted.Any(s => s.IsCompleted) ? weighted.Where(s => s.IsCompleted) : weighted;
         var working = source.OrderBy(s => s.SetNumber).LastOrDefault();
         if (working is not null)
@@ -285,8 +288,11 @@ public class PplSessionService(AppDbContext db, ICurrentUserService userContext)
         var number = 1;
         foreach (var remaining in exercise.Sets.OrderBy(s => s.SetNumber))
             remaining.SetNumber = number++;
-        exercise.TargetSets = exercise.Sets.Count;
-        CarryWeightForward(exercise);
+        if (!set.IsExtraVolume)
+        {
+            exercise.TargetSets = exercise.Sets.Count(s => !s.IsExtraVolume);
+            CarryWeightForward(exercise);
+        }
         await db.SaveChangesAsync();
         return true;
     }
@@ -307,11 +313,11 @@ public class PplSessionService(AppDbContext db, ICurrentUserService userContext)
         {
             PplSessionExerciseId = exercise.Id,
             SetNumber = (last?.SetNumber ?? 0) + 1,
+            IsExtraVolume = true,
             TargetReps = last?.TargetReps ?? exercise.RepsMax,
             ActualWeight = last?.ActualWeight
         };
         exercise.Sets.Add(set);
-        exercise.TargetSets = exercise.Sets.Count;
         await db.SaveChangesAsync();
         return set;
     }
@@ -319,6 +325,52 @@ public class PplSessionService(AppDbContext db, ICurrentUserService userContext)
     private sealed record SessionExerciseRef(int Id, string ExerciseName);
     private sealed record CurrentSessionRef(int Id, DateTime OccurredOn, List<SessionExerciseRef> Exercises);
     private sealed record EarlierSetRow(string Name, int SessionId, DateTime OccurredOn, int SetNumber, int Reps, double? ActualWeight);
+
+    public async Task<Dictionary<int, PplPreviousSet>> GetPreviousProgressionSetsAsync(int sessionId)
+    {
+        var userId = await userContext.GetUserIdAsync();
+        var current = await db.PplSessions
+            .Where(s => s.Id == sessionId && s.Program.UserId == userId)
+            .Select(s => new CurrentSessionRef(s.Id, s.OccurredOn,
+                s.Exercises.Where(e => e.PplExerciseSlotId != null)
+                    .Select(e => new SessionExerciseRef(e.Id, e.ExerciseName)).ToList()))
+            .FirstOrDefaultAsync();
+        if (current is null || current.Exercises.Count == 0)
+            return [];
+
+        var byName = await FindPreviousProgressionSetsAsync(db, userId, current.Id, current.OccurredOn,
+            current.Exercises.Select(e => e.ExerciseName));
+        return current.Exercises.Where(e => byName.ContainsKey(e.ExerciseName))
+            .ToDictionary(e => e.Id, e => byName[e.ExerciseName]);
+    }
+
+    internal static async Task<Dictionary<string, PplPreviousSet>> FindPreviousProgressionSetsAsync(
+        AppDbContext db, string userId, int sessionId, DateTime occurredOn, IEnumerable<string> exerciseNames)
+    {
+        var names = exerciseNames.Select(n => n.ToLowerInvariant()).Distinct().ToList();
+        var earlier = await db.PplSessionExercises.AsNoTracking()
+            .Where(e => e.Session.Program.UserId == userId
+                && e.Session.Status != WorkoutStatus.NotStarted
+                && (e.Session.OccurredOn < occurredOn
+                    || (e.Session.OccurredOn == occurredOn && e.PplSessionId < sessionId))
+                && names.Contains(e.ExerciseName.ToLower())
+                && (e.Session.IsSkipped || e.Sets.Any(s => !s.IsExtraVolume && s.IsCompleted)))
+            .Select(e => new
+            {
+                e.ExerciseName, e.Session.OccurredOn, e.PplSessionId, e.Session.IsSkipped,
+                Sets = e.Sets.Where(s => !s.IsExtraVolume).ToList()
+            })
+            .ToListAsync();
+
+        var result = new Dictionary<string, PplPreviousSet>(StringComparer.OrdinalIgnoreCase);
+        foreach (var group in earlier.GroupBy(e => e.ExerciseName, StringComparer.OrdinalIgnoreCase))
+        {
+            var latest = group.OrderByDescending(e => e.OccurredOn).ThenByDescending(e => e.PplSessionId).First();
+            if (!latest.IsSkipped && FinalSetHitAllReps(latest.Sets) is { ActualReps: int reps } final)
+                result[group.Key] = new PplPreviousSet(final.SetNumber, reps, final.ActualWeight, latest.OccurredOn);
+        }
+        return result;
+    }
 
     /// <summary>Loads the owned session and every completed set of the same-named exercises from earlier PPL sessions.</summary>
     private async Task<(string UserId, CurrentSessionRef? Current, List<EarlierSetRow> Rows)> LoadEarlierPplSetsAsync(int sessionId)
@@ -449,7 +501,8 @@ public class PplSessionService(AppDbContext db, ICurrentUserService userContext)
             target.ActualWeight = weight;
             updated.Add(target.Id);
         }
-        CarryWeightForward(set.SessionExercise);
+        if (!set.IsExtraVolume)
+            CarryWeightForward(set.SessionExercise);
         await db.SaveChangesAsync();
         return updated;
     }
