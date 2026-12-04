@@ -1,0 +1,5 @@
+# Local migration build outputs
+/.migration-temp/
+
+# Graphify's own skill and reference material
+/.agents/skills/graphify/

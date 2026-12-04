@@ -82,3 +82,7 @@ $RECYCLE.BIN/
 appsettings.Development.json
 appsettings.Local.json
 secrets.json
+
+# Graphify local tooling and generated graph
+/.graphify-tools/
+/graphify-out/

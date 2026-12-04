@@ -268,6 +268,21 @@ dotnet run --project FiveThreeOneTracker.csproj
 
 Open the URL shown in the terminal, then sign in with Google. Migrations are also applied automatically during application startup in the configured environment.
 
+### Explore the codebase with Graphify
+
+Graphify builds a local, queryable graph of the C#, Razor, JavaScript, and project files. On a new machine, install uv and run the commands below from the repository root. [Graphify project](https://github.com/Graphify-Labs/graphify) · [uv installation guide](https://docs.astral.sh/uv/getting-started/installation/)
+
+```bash
+uv tool install --python 3.13 graphifyy==0.9.126
+graphify extract . --code-only
+graphify cluster-only . --no-label
+graphify query "How does PplSessionService use AppDbContext?" --seed PplSessionService --budget 600
+```
+
+Run `graphify update .` after code changes. Browse `graphify-out/graph.html` or read `graphify-out/GRAPH_REPORT.md` for an overview. The code-only workflow requires no API key. Git ignores generated graphs, local settings, and SQLite databases, and Graphify honors those ignore rules.
+
+The repository's coding-agent instructions in `AGENTS.md` make focused Graphify queries the starting point for codebase discovery. In Codex, the repository skill is available as `$graphify`. On Windows, if this checkout has a workspace-local install, use `.\.graphify-tools\bin\graphify.exe` in place of `graphify`.
+
 ### Configure Google Health
 
 Google Health uses a second authorization grant for the already signed-in Google user. It does not create another application account and it does not use Google Fit, Android, or Health Connect.
