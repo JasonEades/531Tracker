@@ -34,7 +34,12 @@ else if (currentCycle is null && activePplProgram is null)
             <button class="program-choice-btn" @onclick='() => Nav.NavigateTo("/ppl/new")'>
                 <span class="program-choice-icon">PPL</span>
                 <span class="program-choice-name">Push / Pull / Legs</span>
-                <span class="program-choice-hint">6 muscle groups · you set the weights · 3 or 6 days</span>
+                <span class="program-choice-hint">3- or 6-day split</span>
+            </button>
+            <button class="program-choice-btn" @onclick='() => Nav.NavigateTo($"/ppl/new?days={PplProgram.UpperLowerDaysPerWeek}")'>
+                <span class="program-choice-icon">PPL UL</span>
+                <span class="program-choice-name">5-day split</span>
+                <span class="program-choice-hint">Push · Pull · Legs · Upper · Lower</span>
             </button>
         </div>
     </div>
@@ -122,7 +127,7 @@ else
     <section class="today-panel today-next" aria-labelledby="next-workout-title">
         @if (preferPpl && activePplProgram is not null)
         {
-            <p class="today-kicker">@(nextPplDay?.State == PplDayState.Open ? "Resume" : "Up next") <span>· PPL</span></p>
+            <p class="today-kicker">@(nextPplDay?.State == PplDayState.Open ? "Resume" : "Up next") <span>· @activePplProgram.SplitAbbreviation</span></p>
             <h2 id="next-workout-title">@(nextPplDay?.Name ?? activePplProgram.Name)</h2>
             <p class="today-meta">@activePplProgram.Name @if (pplWeekPlan is not null) { <text>· Week @pplWeekPlan.WeekNumber</text> }</p>
             <button class="btn btn-primary today-start" disabled="@openingWorkout" @onclick="StartNextPplSession">
@@ -155,7 +160,7 @@ else
         <summary>This week</summary>
         @if (activePplProgram is not null)
         {
-            <section class="today-schedule" aria-label="PPL schedule">
+            <section class="today-schedule" aria-label="@($"{activePplProgram.SplitAbbreviation} schedule")">
                 <div class="today-section-heading">
                     <h3>@activePplProgram.Name</h3>
                     @if (pplWeekPlan is not null)
@@ -385,6 +390,8 @@ else
         PplDayType.Push => "badge-push",
         PplDayType.Pull => "badge-pull",
         PplDayType.Legs => "badge-legs",
+        PplDayType.Upper => "badge-upper",
+        PplDayType.Lower => "badge-lower",
         _ => "badge-muted"
     };
 }

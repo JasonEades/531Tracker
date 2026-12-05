@@ -92,7 +92,7 @@
 /* Program choice grid (empty state) */
 .program-choice-grid {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
     gap: var(--space-3);
 }
 

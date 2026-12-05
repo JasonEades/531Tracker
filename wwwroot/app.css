@@ -26,6 +26,10 @@
     --color-pull-dim:    var(--color-accent-dim);
     --color-legs:        #C9A66B;
     --color-legs-dim:    rgba(201, 166, 107, 0.14);
+    --color-upper:       #B7A2EE;
+    --color-upper-dim:   rgba(183, 162, 238, 0.14);
+    --color-lower:       #79C6AC;
+    --color-lower-dim:   rgba(121, 198, 172, 0.14);
 
     /* Semantic */
     --color-success:     #5BB974;
@@ -811,6 +815,8 @@ select.form-control { appearance: auto; cursor: pointer; }
 .badge-push    { background: var(--color-push-dim);    color: var(--color-push); }
 .badge-pull    { background: var(--color-pull-dim);    color: var(--color-pull); }
 .badge-legs    { background: var(--color-legs-dim);    color: var(--color-legs); }
+.badge-upper   { background: var(--color-upper-dim);   color: var(--color-upper); }
+.badge-lower   { background: var(--color-lower-dim);   color: var(--color-lower); }
 
 /* AMRAP is the set that matters — solid fill instead of animation. */
 .badge-amrap {

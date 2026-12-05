@@ -4,6 +4,8 @@ namespace FiveThreeOneTracker.Models;
 
 public class PplProgram
 {
+    public const int UpperLowerDaysPerWeek = 5;
+
     public int Id { get; set; }
 
     /// <summary>Owner user ID (Identity).</summary>
@@ -15,8 +17,12 @@ public class PplProgram
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
-    /// <summary>3, 4, or 6 days per week.</summary>
+    /// <summary>Number of planned workouts in each rotation.</summary>
     public int DaysPerWeek { get; set; } = 3;
+
+    public bool IsUpperLower => DaysPerWeek == UpperLowerDaysPerWeek;
+    public string SplitAbbreviation => IsUpperLower ? "PPL UL" : "PPL";
+    public string SplitName => IsUpperLower ? "Push/Pull/Legs/Upper/Lower" : "Push/Pull/Legs";
 
     public bool IsActive { get; set; }
 

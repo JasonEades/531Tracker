@@ -1,13 +1,32 @@
 @page "/workout"
 @attribute [Authorize]
-@rendermode InteractiveServer
 @inject ICycleService CycleService
 @inject IPplProgramService PplProgramService
 @inject NavigationManager Nav
 
-@* Open the workout to train next (5/3/1 or PPL); never the History pages. *@
+<PageTitle>Choose a Workout — Jason's Garage Lab</PageTitle>
+
+@if (cycleChoice is not null && pplChoice is not null)
+{
+    <section class="card" aria-labelledby="workout-choice-title">
+        <h1 class="card-header" id="workout-choice-title">Choose a workout</h1>
+        <div class="card-body flex flex-col gap-2">
+            <a class="btn @GetChoiceStyle(cycleChoice.Destination)" href="@cycleChoice.Destination">
+                @cycleChoice.Split · @cycleChoice.Name
+            </a>
+            <a class="btn @GetChoiceStyle(pplChoice.Destination)" href="@pplChoice.Destination">
+                @pplChoice.Split · @pplChoice.Name
+            </a>
+        </div>
+    </section>
+}
 
 @code {
+    private sealed record ProgramChoice(string Split, string Name, string Destination);
+    private ProgramChoice? cycleChoice;
+    private ProgramChoice? pplChoice;
+    private string? suggestedDestination;
+
     protected override async Task OnInitializedAsync()
     {
         var currentCycle = await CycleService.GetCurrentCycleAsync();
@@ -19,6 +38,17 @@
             catch (InvalidOperationException) { }
         }
 
-        Nav.NavigateTo(WorkoutDestination.Resolve(currentCycle, activePplProgram, pplWeekPlan), replace: true);
+        suggestedDestination = WorkoutDestination.Resolve(currentCycle, activePplProgram, pplWeekPlan);
+        if (currentCycle is not null && activePplProgram is not null)
+        {
+            cycleChoice = new("5/3/1", currentCycle.Name, WorkoutDestination.Resolve(currentCycle, null, null));
+            pplChoice = new(activePplProgram.SplitAbbreviation, activePplProgram.Name,
+                WorkoutDestination.Resolve(null, activePplProgram, pplWeekPlan));
+            return;
+        }
+
+        Nav.NavigateTo(suggestedDestination, replace: true);
     }
+
+    private string GetChoiceStyle(string destination) => destination == suggestedDestination ? "btn-primary" : "btn-outline";
 }

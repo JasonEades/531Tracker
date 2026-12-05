@@ -18,13 +18,13 @@ public interface IPplExerciseSwapService
     /// <summary>Library exercises (catalog + the user's custom) that train the same muscle group, closest movement first.</summary>
     Task<List<ExerciseDefinition>> GetSwapOptionsAsync(int sessionExerciseId);
 
-    Task SwapAsync(int sessionExerciseId, int exerciseDefinitionId, PplSwapScope scope);
+    Task<PplWeightSuggestion?> SwapAsync(int sessionExerciseId, int exerciseDefinitionId, PplSwapScope scope);
 
     /// <summary>The user's generic (non-cardio) accessories, likely name matches first, then most recently used.</summary>
     Task<List<PplAccessorySwapOption>> GetAccessorySwapOptionsAsync(int sessionExerciseId);
 
     /// <summary>Swaps to a generic accessory, starting from the last weight logged for it.</summary>
-    Task SwapToAccessoryAsync(int sessionExerciseId, int accessoryId, PplSwapScope scope);
+    Task<PplWeightSuggestion?> SwapToAccessoryAsync(int sessionExerciseId, int accessoryId, PplSwapScope scope);
 
     /// <summary>Library exercises and generic accessories that can be added to the session (not already in it).</summary>
     Task<PplAddExerciseOptions> GetAddExerciseOptionsAsync(int sessionId);
@@ -75,7 +75,7 @@ public class PplExerciseSwapService(
             .ToList();
     }
 
-    public async Task SwapAsync(int sessionExerciseId, int exerciseDefinitionId, PplSwapScope scope)
+    public async Task<PplWeightSuggestion?> SwapAsync(int sessionExerciseId, int exerciseDefinitionId, PplSwapScope scope)
     {
         var userId = await userContext.GetUserIdAsync();
         var exercise = await LoadSwappableExerciseAsync(sessionExerciseId, userId);
@@ -85,8 +85,9 @@ public class PplExerciseSwapService(
             ?? throw new InvalidOperationException("The selected exercise is unavailable.");
 
         var isBodyweight = string.Equals(definition.Equipment.Trim(), "Bodyweight", StringComparison.OrdinalIgnoreCase);
-        double? seededWeight = null;
-        if (!isBodyweight)
+        var history = isBodyweight ? null : await GetPreviousPplWeightAsync(exercise, userId, definition.Name);
+        var seededWeight = history?.Weight;
+        if (!isBodyweight && seededWeight is null)
         {
             var profile = await estimatedStrength.GetProfileAsync(userId);
             var oneRepMax = profile.GetOneRepMax(definition.Name);
@@ -97,24 +98,29 @@ public class PplExerciseSwapService(
 
         ApplySwap(exercise, definition.Name, definition.Id, definition.PrimaryMuscle, isBodyweight, seededWeight, scope);
         await db.SaveChangesAsync();
+        return history;
     }
 
     public async Task<List<PplAccessorySwapOption>> GetAccessorySwapOptionsAsync(int sessionExerciseId)
     {
         var userId = await userContext.GetUserIdAsync();
         var exercise = await db.PplSessionExercises.AsNoTracking()
+            .Include(e => e.Session)
             .FirstOrDefaultAsync(e => e.Id == sessionExerciseId && e.Session.Program.UserId == userId);
         if (exercise is null) return [];
 
+        var history = await PplWeightHistory.LoadAsync(db, userId, exercise.Session);
         var latest = (await accessoryService.GetLatestWeightsAsync()).ToDictionary(w => w.AccessoryId);
         return (await accessoryService.GetAllAccessoriesAsync())
             .Where(a => a.Category != AccessoryCategory.Cardio
                 && !string.Equals(a.Name, exercise.ExerciseName, StringComparison.OrdinalIgnoreCase))
             .Select(a =>
             {
+                var lastPpl = history.FindLatest(a.Name);
                 latest.TryGetValue(a.Id, out var last);
                 var likely = ExerciseNameMatcher.Score(exercise.ExerciseName, a.Name) >= ExerciseNameMatcher.SuggestThreshold;
-                return new PplAccessorySwapOption(a.Id, a.Name, last?.Weight, last?.Reps, last?.LastUsed, likely);
+                return new PplAccessorySwapOption(a.Id, a.Name, lastPpl?.Weight ?? last?.Weight,
+                    lastPpl is null ? last?.Reps : lastPpl.LoggedReps, lastPpl?.OccurredOn ?? last?.LastUsed, likely);
             })
             .OrderByDescending(o => o.LikelyMatch)
             .ThenByDescending(o => o.LastUsed.HasValue)
@@ -123,7 +129,7 @@ public class PplExerciseSwapService(
             .ToList();
     }
 
-    public async Task SwapToAccessoryAsync(int sessionExerciseId, int accessoryId, PplSwapScope scope)
+    public async Task<PplWeightSuggestion?> SwapToAccessoryAsync(int sessionExerciseId, int accessoryId, PplSwapScope scope)
     {
         var userId = await userContext.GetUserIdAsync();
         var exercise = await LoadSwappableExerciseAsync(sessionExerciseId, userId);
@@ -132,10 +138,19 @@ public class PplExerciseSwapService(
         if (accessory is null || !accessory.IsActive || accessory.Category == AccessoryCategory.Cardio)
             throw new InvalidOperationException("The selected accessory is unavailable.");
 
-        // Start from the last weight actually used for this accessory.
-        var last = (await accessoryService.GetLatestWeightsAsync()).FirstOrDefault(w => w.AccessoryId == accessory.Id);
-        ApplySwap(exercise, accessory.Name.Trim(), null, exercise.ExerciseSlot!.MuscleGroup, false, last?.Weight, scope);
+        var history = await GetPreviousPplWeightAsync(exercise, userId, accessory.Name);
+        var weight = history?.Weight
+            ?? (await accessoryService.GetLatestWeightsAsync()).FirstOrDefault(w => w.AccessoryId == accessory.Id)?.Weight;
+        ApplySwap(exercise, accessory.Name.Trim(), null, exercise.ExerciseSlot!.MuscleGroup, false, weight, scope);
         await db.SaveChangesAsync();
+        return history;
+    }
+
+    private async Task<PplWeightSuggestion?> GetPreviousPplWeightAsync(
+        PplSessionExercise exercise, string userId, string name)
+    {
+        var history = await PplWeightHistory.LoadAsync(db, userId, exercise.Session);
+        return history.FindLatest(name);
     }
 
     public async Task<PplAddExerciseOptions> GetAddExerciseOptionsAsync(int sessionId)

@@ -77,7 +77,7 @@ public enum BbbMode
 
 // ── PPL ──────────────────────────────────────────────────────────────────────
 
-public enum PplDayType { Push, Pull, Legs }
+public enum PplDayType { Push, Pull, Legs, Upper, Lower }
 
 public enum PplVariant { Single, A, B }
 

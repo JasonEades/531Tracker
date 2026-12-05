@@ -95,6 +95,8 @@
 .preview-day.push { border-color: var(--color-push); background: var(--color-push-dim); }
 .preview-day.pull { border-color: var(--color-pull); background: var(--color-pull-dim); }
 .preview-day.legs { border-color: var(--color-legs); background: var(--color-legs-dim); }
+.preview-day.upper { border-color: var(--color-upper); background: var(--color-upper-dim); }
+.preview-day.lower { border-color: var(--color-lower); background: var(--color-lower-dim); }
 
 .preview-day-label {
     font-size: 0.65rem;
@@ -133,6 +135,8 @@
 .ex-group-header.push { background: var(--color-push-dim); color: var(--color-push); }
 .ex-group-header.pull { background: var(--color-pull-dim); color: var(--color-pull); }
 .ex-group-header.legs { background: var(--color-legs-dim); color: var(--color-legs); }
+.ex-group-header.upper { background: var(--color-upper-dim); color: var(--color-upper); }
+.ex-group-header.lower { background: var(--color-lower-dim); color: var(--color-lower); }
 
 .ex-row {
     display: flex;

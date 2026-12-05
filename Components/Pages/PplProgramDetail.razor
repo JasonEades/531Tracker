@@ -38,7 +38,7 @@ else
             <div>
                 <h1>@program.Name</h1>
                 <div class="workout-meta-line">
-                    @program.DaysPerWeek-day split · Created @program.CreatedAt.ToLocalTime().ToString("MMM d, yyyy")
+                    @program.DaysPerWeek-day @program.SplitAbbreviation split · Created @program.CreatedAt.ToLocalTime().ToString("MMM d, yyyy")
                     <span class="badge @(program.IsActive ? "badge-warning" : "badge-muted") ml-1">@program.StatusLabel</span>
                 </div>
             </div>
@@ -460,6 +460,8 @@ else
         PplDayType.Push => "badge-push",
         PplDayType.Pull => "badge-pull",
         PplDayType.Legs => "badge-legs",
+        PplDayType.Upper => "badge-upper",
+        PplDayType.Lower => "badge-lower",
         _ => "badge-muted"
     };
 }

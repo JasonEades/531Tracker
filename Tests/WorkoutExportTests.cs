@@ -1044,8 +1044,10 @@ public sealed class WorkoutExportTests
         Assert.Equal(160, benchSlot.StartingWeight);
     }
 
-    [Fact]
-    public async Task First531CycleUsesMostRecentPplProgramEvenWhenTrainingMaxWasCustomized()
+    [Theory]
+    [InlineData(3)]
+    [InlineData(5)]
+    public async Task First531CycleUsesMostRecentPplProgramEvenWhenTrainingMaxWasCustomized(int recentDaysPerWeek)
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
@@ -1065,9 +1067,9 @@ public sealed class WorkoutExportTests
         var pplService = CreatePplProgramService(context, user);
         var pplSessions = new PplSessionService(context, user);
 
-        async Task CompleteBenchSessionAsync(string name, double weight, DateTime occurredOn)
+        async Task CompleteBenchSessionAsync(string name, int daysPerWeek, double weight, DateTime occurredOn)
         {
-            var program = await pplService.CreateProgramAsync(name, 3);
+            var program = await pplService.CreateProgramAsync(name, daysPerWeek);
             var session = await pplService.GetOrCreateNextSessionAsync(program.Id);
             var details = await pplSessions.GetSessionWithDetailsAsync(session.Id);
             var set = details!.Exercises.Single(e => e.ExerciseName == "Barbell Bench Press").Sets.First();
@@ -1076,8 +1078,8 @@ public sealed class WorkoutExportTests
             await pplSessions.CompleteSessionAsync(session.Id);
         }
 
-        await CompleteBenchSessionAsync("Older PPL", 210, DateTime.UtcNow.AddDays(-60));
-        await CompleteBenchSessionAsync("Recent PPL", 170, DateTime.UtcNow.AddDays(-2));
+        await CompleteBenchSessionAsync("Older PPL", 3, 210, DateTime.UtcNow.AddDays(-60));
+        await CompleteBenchSessionAsync("Recent PPL", recentDaysPerWeek, 170, DateTime.UtcNow.AddDays(-2));
 
         var cycleService = new CycleService(
             context,

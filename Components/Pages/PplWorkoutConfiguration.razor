@@ -7,12 +7,12 @@
 @inject IExerciseLibraryService ExerciseLibrary
 @inject NavigationManager Nav
 
-<PageTitle>Configure PPL Workouts — Jason's Garage Lab</PageTitle>
+<PageTitle>Configure @(program?.SplitAbbreviation ?? "PPL") Workouts — Jason's Garage Lab</PageTitle>
 
 <div class="ppl-setup">
     <div class="setup-header">
         <button class="btn btn-ghost btn-sm back-btn" @onclick='() => Nav.NavigateTo($"/ppl/{ProgramId}")'>← Program</button>
-        <h1>Configure PPL Workouts</h1>
+        <h1>Configure @(program?.SplitAbbreviation ?? "PPL") Workouts</h1>
         @if (program is not null)
         {
             <p class="setup-sub">@program.Name · Set a different workout for each training week.</p>
@@ -203,8 +203,9 @@
     {
         var muscle = day.DayType switch
         {
-            PplDayType.Push => MuscleGroup.Chest,
+            PplDayType.Push or PplDayType.Upper => MuscleGroup.Chest,
             PplDayType.Pull => MuscleGroup.Back,
+            PplDayType.Lower => MuscleGroup.Hamstrings,
             _ => MuscleGroup.Quads
         };
         var definition = libraryExercises.FirstOrDefault(exercise => exercise.PrimaryMuscle == muscle);

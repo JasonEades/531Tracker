@@ -178,6 +178,10 @@ else
                                 <span class="badge badge-muted">e1RM @DisplayWeight(e1Rm) lbs</span>
                             }
                         </div>
+                        @if (swapWeightSources.TryGetValue(exercise.Id, out var history))
+                        {
+                            <div class="set-last-label">From PPL: @DisplayWeight(history.Weight) lb@(history.LoggedReps is int reps ? $" × {reps}" : "")</div>
+                        }
                     </div>
                     @if (canSwap && swapExerciseId != exercise.Id)
                     {
@@ -412,6 +416,7 @@ else
     private int? barPickerExerciseId;
     private int? swapExerciseId;
     private List<ExerciseDefinition> swapOptions = [];
+    private readonly Dictionary<int, PplWeightSuggestion> swapWeightSources = [];
     private List<PplAccessorySwapOption> accessoryOptions = [];
     private string swapSelection = "";
     private bool swapping;
@@ -507,7 +512,7 @@ else
 
     private static string FormatAccessoryOption(PplAccessorySwapOption option) =>
         option.LastWeight is double weight
-            ? $"{option.Name} — last {DisplayWeight(weight)} lbs × {option.LastReps}"
+            ? $"{option.Name} — last {DisplayWeight(weight)} lbs{(option.LastReps is int reps ? $" × {reps}" : "")}"
             : $"{option.Name} — no weight logged yet";
 
     private async Task OpenSwap(int sessionExerciseId)
@@ -537,10 +542,13 @@ else
         swapping = true;
         try
         {
-            if (swapSelection.StartsWith("a:", StringComparison.Ordinal))
-                await SwapService.SwapToAccessoryAsync(exerciseId, targetId, scope);
+            var history = swapSelection.StartsWith("a:", StringComparison.Ordinal)
+                ? await SwapService.SwapToAccessoryAsync(exerciseId, targetId, scope)
+                : await SwapService.SwapAsync(exerciseId, targetId, scope);
+            if (history is not null)
+                swapWeightSources[exerciseId] = history;
             else
-                await SwapService.SwapAsync(exerciseId, targetId, scope);
+                swapWeightSources.Remove(exerciseId);
             CloseSwap();
             await LoadSession();
         }
@@ -832,6 +840,8 @@ else
         PplDayType.Push => "badge-push",
         PplDayType.Pull => "badge-pull",
         PplDayType.Legs => "badge-legs",
+        PplDayType.Upper => "badge-upper",
+        PplDayType.Lower => "badge-lower",
         _ => "badge-muted"
     };
 

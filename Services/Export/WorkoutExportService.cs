@@ -106,8 +106,6 @@ public sealed class WorkoutExportService(
         };
     }
 
-    private const string PplProgramName = "Push/Pull/Legs";
-
     private async Task<WorkoutExportDocument> BuildPplSessionDocumentAsync(int sessionId, CancellationToken cancellationToken)
     {
         var userId = await userContext.GetUserIdAsync();
@@ -120,13 +118,13 @@ public sealed class WorkoutExportService(
 
         var sessionDate = session.OccurredOn.Date;
         var dailySteps = await GetDailyStepsAsync(userId, sessionDate, sessionDate.AddDays(1), cancellationToken);
-        var workout = MapPplSession(session, session.Program.Name, session.Week?.WeekNumber ?? 0, dailySteps);
+        var workout = MapPplSession(session, session.Program, session.Week?.WeekNumber ?? 0, dailySteps);
         return new WorkoutExportDocument
         {
-            ProgramName = PplProgramName,
+            ProgramName = session.Program.SplitName,
             Scope = WorkoutExportScope.Day,
             Workout = workout,
-            FileStem = $"PPL_Workout_{sessionDate:yyyy-MM-dd}_{workout.WorkoutName}"
+            FileStem = $"{PplFilePrefix(session.Program)}_Workout_{sessionDate:yyyy-MM-dd}_{workout.WorkoutName}"
         };
     }
 
@@ -143,10 +141,10 @@ public sealed class WorkoutExportService(
         var dailySteps = await GetDailyStepsAsync(userId, weekStart, weekStart.AddDays(7), cancellationToken);
         return new WorkoutExportDocument
         {
-            ProgramName = PplProgramName,
+            ProgramName = week.Program.SplitName,
             Scope = WorkoutExportScope.Week,
-            Week = MapPplWeek(week, week.Program.Name, dailySteps),
-            FileStem = $"PPL_Week_{week.WeekNumber:00}_{week.Program.Name}"
+            Week = MapPplWeek(week, week.Program, dailySteps),
+            FileStem = $"{PplFilePrefix(week.Program)}_Week_{week.WeekNumber:00}_{week.Program.Name}"
         };
     }
 
@@ -164,17 +162,17 @@ public sealed class WorkoutExportService(
         var dailySteps = weeks.Count == 0
             ? []
             : await GetDailyStepsAsync(userId, weeks.Min(w => w.StartDate).Date, weeks.Max(w => w.StartDate).Date.AddDays(7), cancellationToken);
-        var weekModels = weeks.Select(w => MapPplWeek(w, program.Name)).ToList();
+        var weekModels = weeks.Select(w => MapPplWeek(w, program)).ToList();
         return new WorkoutExportDocument
         {
-            ProgramName = PplProgramName,
+            ProgramName = program.SplitName,
             Scope = WorkoutExportScope.Cycle,
             Cycle = new CycleExportModel
             {
                 Id = program.Id,
                 Name = program.Name,
                 Noun = "Program",
-                ContextValue = $"{program.DaysPerWeek}-day Push/Pull/Legs split",
+                ContextValue = $"{program.DaysPerWeek}-day {program.SplitName} split",
                 StatusLabel = program.IsActive ? "Active" : "Inactive",
                 CreatedAt = program.CreatedAt,
                 Notes = program.Notes,
@@ -182,9 +180,11 @@ public sealed class WorkoutExportService(
                 Weeks = weekModels,
                 Summary = Summarize(weekModels)
             },
-            FileStem = $"PPL_Program_{program.Name}"
+            FileStem = $"{PplFilePrefix(program)}_Program_{program.Name}"
         };
     }
+
+    private static string PplFilePrefix(PplProgram program) => program.SplitAbbreviation.Replace(' ', '_');
 
     private IQueryable<PplSession> PplSessionQuery() => db.PplSessions
         .AsNoTracking()
@@ -202,11 +202,11 @@ public sealed class WorkoutExportService(
         .Include(w => w.AdditionalSessions).ThenInclude(s => s.CardioEntries).ThenInclude(e => e.Accessory)
         .AsSplitQuery();
 
-    private static WeekExportModel MapPplWeek(PplWeek week, string programName, List<DailyStepExportModel>? dailySteps = null)
+    private static WeekExportModel MapPplWeek(PplWeek week, PplProgram program, List<DailyStepExportModel>? dailySteps = null)
     {
         var workouts = week.Sessions
             .OrderBy(s => s.OccurredOn).ThenBy(s => s.CreatedAt)
-            .Select(s => MapPplSession(s, programName, week.WeekNumber))
+            .Select(s => MapPplSession(s, program, week.WeekNumber))
             .ToList();
         var additional = week.AdditionalSessions
             .Where(s => !IsImportedStepSession(s))
@@ -218,7 +218,7 @@ public sealed class WorkoutExportService(
         {
             Id = week.Id,
             WeekNumber = week.WeekNumber,
-            ContextValue = programName,
+            ContextValue = program.Name,
             Workouts = workouts,
             AdditionalSessions = additional,
             DailySteps = dailySteps ?? [],
@@ -227,7 +227,7 @@ public sealed class WorkoutExportService(
     }
 
     private static WorkoutExportModel MapPplSession(
-        PplSession session, string programName, int weekNumber, List<DailyStepExportModel>? dailySteps = null)
+        PplSession session, PplProgram program, int weekNumber, List<DailyStepExportModel>? dailySteps = null)
     {
         var exercises = session.Exercises.OrderBy(e => e.OrderInSession).Select(e => new ExerciseExportModel
         {
@@ -249,9 +249,9 @@ public sealed class WorkoutExportService(
         {
             Id = session.Id,
             WeekNumber = weekNumber,
-            ProgramName = PplProgramName,
+            ProgramName = program.SplitName,
             ContextLabel = "Plan",
-            ContextValue = programName,
+            ContextValue = program.Name,
             WorkoutName = session.DayTemplate.Name,
             WorkoutType = session.DayTemplate.DayType.ToString(),
             WorkoutDate = session.OccurredOn,

@@ -12,6 +12,7 @@ public interface IPplProgramService
     Task<List<PplDayTemplate>> GetWeekWorkoutTemplatesAsync(int programId, int weekNumber);
     Task ConfigureWeekWorkoutsAsync(int programId, int weekNumber, IReadOnlyList<PplWorkoutDayDraft> days);
     Task<PplProgram> CreateProgramAsync(string name, int daysPerWeek, string? notes = null);
+    Task<PplProgramSetupResult> CreateProgramWithWeightsAsync(string name, int daysPerWeek, string? notes = null);
     Task ConfigureStartingWeightsAsync(int programId, IReadOnlyDictionary<int, double?> weights);
     Task SetActiveProgramAsync(int programId);
     Task PauseProgramAsync(int programId);
@@ -23,6 +24,8 @@ public interface IPplProgramService
     Task<int> GetCurrentWeekNumberAsync(int programId);
     Task<PplProgramOverview?> GetProgramOverviewAsync(int programId, int upcomingWeekCount = 3);
 }
+
+public sealed record PplProgramSetupResult(PplProgram Program, IReadOnlyDictionary<int, PplWeightSuggestion> StartingWeights);
 
 public class PplProgramService(
     AppDbContext db,
@@ -127,6 +130,7 @@ public class PplProgramService(
             throw new InvalidOperationException("The selected exercise details have changed. Reload the workout configuration and try again.");
 
         var profile = await estimatedStrength.GetProfileAsync(userId);
+        var weightHistory = await PplWeightHistory.LoadAsync(db, userId);
 
         var sessions = await db.PplSessions
             .Include(s => s.Week)
@@ -175,10 +179,10 @@ public class PplProgramService(
                     && source.MuscleGroup == exercise.MuscleGroup
                     && source.ExerciseDefinitionId == exercise.ExerciseDefinitionId
                     && string.Equals(source.ExerciseName, exercise.ExerciseName.Trim(), StringComparison.OrdinalIgnoreCase);
-                var oneRepMax = keepProgress ? null : profile.GetOneRepMax(exercise.ExerciseName.Trim());
-                var derivedWeight = oneRepMax is > 0
-                    ? weightCalculator.RoundToNearest5(oneRepMax.Value / (1 + exercise.RepsMax / 30.0))
-                    : (double?)null;
+                var derivedWeight = keepProgress || exercise.IsBodyweight
+                    ? null
+                    : weightHistory.FindLatest(exercise.ExerciseName)?.Weight
+                        ?? EstimateStartingWeight(profile, exercise.ExerciseName.Trim(), exercise.RepsMax);
                 template.ExerciseSlots.Add(new PplExerciseSlot
                 {
                     OrderInDay = index + 1,
@@ -202,8 +206,12 @@ public class PplProgramService(
         await db.SaveChangesAsync();
     }
 
-    public async Task<PplProgram> CreateProgramAsync(string name, int daysPerWeek, string? notes = null)
+    public async Task<PplProgram> CreateProgramAsync(string name, int daysPerWeek, string? notes = null) =>
+        (await CreateProgramWithWeightsAsync(name, daysPerWeek, notes)).Program;
+
+    public async Task<PplProgramSetupResult> CreateProgramWithWeightsAsync(string name, int daysPerWeek, string? notes = null)
     {
+        var templates = BuildDefaultTemplates(daysPerWeek);
         var userId = await userContext.GetUserIdAsync();
         var program = new PplProgram
         {
@@ -212,45 +220,45 @@ public class PplProgramService(
             DaysPerWeek = daysPerWeek,
             Notes = notes,
             IsActive = true,
-            CreatedAt = DateTime.UtcNow
+            CreatedAt = DateTime.UtcNow,
+            DayTemplates = templates
         };
-
-        // Deactivate any existing PPL programs for this user
-        await db.PplPrograms.Where(p => p.IsActive && p.UserId == userId).ExecuteUpdateAsync(s => s.SetProperty(p => p.IsActive, false));
-
-        db.PplPrograms.Add(program);
-        await db.SaveChangesAsync();
-
-        var templates = daysPerWeek >= 6
-            ? BuildSixDayTemplates(program.Id)
-            : BuildThreeDayTemplates(program.Id);
 
         var catalogByName = await db.ExerciseDefinitions
             .Where(definition => definition.UserId == null)
             .ToDictionaryAsync(definition => definition.Name, StringComparer.OrdinalIgnoreCase);
+        var profile = await estimatedStrength.GetProfileAsync(userId);
+        var weightHistory = await PplWeightHistory.LoadAsync(db, userId);
+        var startingWeights = new List<(PplExerciseSlot Slot, PplWeightSuggestion Weight)>();
         foreach (var slot in templates.SelectMany(template => template.ExerciseSlots))
         {
             if (catalogByName.TryGetValue(slot.ExerciseName, out var definition))
                 slot.ExerciseDefinitionId = definition.Id;
-        }
-
-        var profile = await estimatedStrength.GetProfileAsync(userId);
-        foreach (var slot in templates.SelectMany(template => template.ExerciseSlots))
-        {
             if (slot.IsBodyweight) continue;
-            var oneRepMax = profile.GetOneRepMax(slot.ExerciseName);
-            if (oneRepMax is not > 0) continue;
 
-            var startingWeight = weightCalculator.RoundToNearest5(oneRepMax.Value / (1 + slot.RepsMax / 30.0));
+            var history = weightHistory.FindLatest(slot.ExerciseName);
+            if (history is not null)
+                startingWeights.Add((slot, history));
+            var startingWeight = history?.Weight ?? EstimateStartingWeight(profile, slot.ExerciseName, slot.RepsMax);
             slot.StartingWeight = startingWeight;
             slot.CurrentWeight = startingWeight;
         }
 
-        db.PplDayTemplates.AddRange(templates);
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        await db.PplPrograms.Where(p => p.IsActive && p.UserId == userId)
+            .ExecuteUpdateAsync(s => s.SetProperty(p => p.IsActive, false));
+        db.PplPrograms.Add(program);
         await db.SaveChangesAsync();
+        await transaction.CommitAsync();
+        SynchronizeProgramActivation(userId, program.Id);
 
-        return program;
+        return new PplProgramSetupResult(program, startingWeights.ToDictionary(item => item.Slot.Id, item => item.Weight));
     }
+
+    private double? EstimateStartingWeight(EstimatedStrengthProfile profile, string exerciseName, int repsMax) =>
+        profile.GetOneRepMax(exerciseName) is double oneRepMax && oneRepMax > 0
+            ? weightCalculator.RoundToNearest5(oneRepMax / (1 + repsMax / 30.0))
+            : null;
 
     public async Task ConfigureStartingWeightsAsync(int programId, IReadOnlyDictionary<int, double?> weights)
     {
@@ -263,7 +271,7 @@ public class PplProgramService(
         foreach (var slot in slots)
         {
             if (!weights.TryGetValue(slot.Id, out var weight)) continue;
-            var normalized = weight is > 0 ? weight : null;
+            var normalized = weight is double value && PplSessionService.IsValidWeight(value) ? weight : null;
             slot.StartingWeight = normalized;
             slot.CurrentWeight = normalized;
         }
@@ -274,13 +282,37 @@ public class PplProgramService(
     public async Task SetActiveProgramAsync(int programId)
     {
         var userId = await userContext.GetUserIdAsync();
-        var program = await db.PplPrograms.FirstOrDefaultAsync(p => p.Id == programId && p.UserId == userId);
-        if (program is null) return;
+        var ownedPrograms = db.PplPrograms.Where(program => program.UserId == userId);
+        var updated = await ownedPrograms
+            .Where(program => (program.IsActive || program.Id == programId)
+                && ownedPrograms.Any(target => target.Id == programId))
+            .ExecuteUpdateAsync(update => update
+                .SetProperty(program => program.IsActive, program => program.Id == programId)
+                .SetProperty(program => program.EndedAt, program => program.Id == programId ? null : program.EndedAt));
 
-        await db.PplPrograms.Where(p => p.UserId == userId).ExecuteUpdateAsync(s => s.SetProperty(p => p.IsActive, false));
-        program.IsActive = true;
-        program.EndedAt = null;
-        await db.SaveChangesAsync();
+        if (updated > 0)
+            SynchronizeProgramActivation(userId, programId);
+    }
+
+    private void SynchronizeProgramActivation(string userId, int activeProgramId)
+    {
+        // Bulk updates bypass EF tracking. Retain the updated state for subsequent actions in this circuit.
+        var trackedPrograms = db.ChangeTracker.Entries<PplProgram>()
+            .Where(entry => entry.Entity.UserId == userId)
+            .ToList();
+        foreach (var entry in trackedPrograms)
+        {
+            var active = entry.Property(program => program.IsActive);
+            active.CurrentValue = active.OriginalValue = entry.Entity.Id == activeProgramId;
+            active.IsModified = false;
+
+            if (active.CurrentValue)
+            {
+                var endedAt = entry.Property(program => program.EndedAt);
+                endedAt.CurrentValue = endedAt.OriginalValue = null;
+                endedAt.IsModified = false;
+            }
+        }
     }
 
     /// <summary>Deactivates the program but keeps it resumable; sessions and history are untouched.</summary>
@@ -438,6 +470,15 @@ public class PplProgramService(
             .Where(d => d.PplProgramId == programId)
             .OrderBy(d => d.OrderInWeek)
             .ToListAsync();
+        var weightedSlots = templates.SelectMany(d => d.ExerciseSlots).Where(s => !s.IsBodyweight).ToList();
+        var previousWeights = await PplSessionService.FindPreviousWorkingWeightsAsync(db, userId, programId,
+            beforeSessionId: null, DateTime.UtcNow.Date, weightedSlots.Select(s => s.ExerciseName));
+        foreach (var slot in weightedSlots)
+        {
+            if (previousWeights.TryGetValue(slot.ExerciseName, out var previous))
+                slot.CurrentWeight = previous.Weight;
+        }
+
         PplScheduledWeek Schedule(int weekNumber)
         {
             var custom = templates.Where(t => t.WeekNumber == weekNumber).ToList();
@@ -562,11 +603,16 @@ public class PplProgramService(
         session.Week = pplWeek;
         await db.SaveChangesAsync();
 
-        var progressed = await FindProgressedSlotIdsAsync(userId, session, slots);
+        var previousWeights = await PplSessionService.FindPreviousWorkingWeightsAsync(db, userId, programId,
+            session.Id, session.OccurredOn, slots.Where(s => !s.IsBodyweight).Select(s => s.ExerciseName));
 
         var order = 1;
         foreach (var slot in slots)
         {
+            var previous = slot.IsBodyweight ? null : previousWeights.GetValueOrDefault(slot.ExerciseName);
+            var suggestedWeight = previous?.ProgressionSet is not null
+                ? Math.Min(previous.Weight + PplSessionService.ProgressionStep, PplSessionService.MaxWeight)
+                : previous?.Weight ?? slot.CurrentWeight;
             var exercise = new PplSessionExercise
             {
                 PplSessionId = session.Id,
@@ -575,9 +621,7 @@ public class PplProgramService(
                 TargetSets = slot.TargetSets,
                 RepsMin = slot.RepsMin,
                 RepsMax = slot.RepsMax,
-                SuggestedWeight = progressed.Contains(slot.Id)
-                    ? Math.Min(slot.CurrentWeight!.Value + PplSessionService.ProgressionStep, PplSessionService.MaxWeight)
-                    : slot.CurrentWeight,
+                SuggestedWeight = suggestedWeight,
                 BarId = slot.BarId,
                 OrderInSession = order++
             };
@@ -599,64 +643,99 @@ public class PplProgramService(
         return session;
     }
 
-    /// <summary>
-    /// Weighted plan exercises whose most recent earlier PPL session ended with every target rep at the plan's
-    /// current weight; the new session suggests that weight + <see cref="PplSessionService.ProgressionStep"/>.
-    /// A skipped latest session holds the weight instead.
-    /// </summary>
-    private async Task<HashSet<int>> FindProgressedSlotIdsAsync(string userId, PplSession session, List<PplExerciseSlot> slots)
-    {
-        var weighted = slots.Where(s => !s.IsBodyweight && s.CurrentWeight is > 0).ToList();
-        if (weighted.Count == 0) return [];
-
-        var latestByName = await PplSessionService.FindPreviousProgressionSetsAsync(db, userId, session.Id,
-            session.OccurredOn, weighted.Select(s => s.ExerciseName));
-
-        var result = new HashSet<int>();
-        foreach (var slot in weighted)
-        {
-            // Only progress from the weight the plan carries now, so a manual change since then wins.
-            if (latestByName.TryGetValue(slot.ExerciseName, out var latest) && latest.Weight is double w
-                && Math.Abs(w - slot.CurrentWeight!.Value) < 0.01)
-                result.Add(slot.Id);
-        }
-        return result;
-    }
-
     // ── Template builders ──────────────────────────────────────────────────────
 
-    private static List<PplDayTemplate> BuildThreeDayTemplates(int programId)
+    internal static List<PplDayTemplate> BuildDefaultTemplates(int daysPerWeek) => daysPerWeek switch
     {
-        var push = new PplDayTemplate { PplProgramId = programId, DayType = PplDayType.Push, Variant = PplVariant.Single, OrderInWeek = 1, Name = "Push — Bench Focus" };
+        3 => BuildThreeDayTemplates(),
+        PplProgram.UpperLowerDaysPerWeek => BuildFiveDayTemplates(),
+        6 => BuildSixDayTemplates(),
+        _ => throw new ArgumentOutOfRangeException(nameof(daysPerWeek), "Choose a 3-, 5-, or 6-day PPL split.")
+    };
+
+    private static List<PplDayTemplate> BuildThreeDayTemplates()
+    {
+        var push = new PplDayTemplate { DayType = PplDayType.Push, OrderInWeek = 1, Name = "Push — Bench Focus" };
         push.ExerciseSlots = PushASlots(push);
 
-        var pull = new PplDayTemplate { PplProgramId = programId, DayType = PplDayType.Pull, Variant = PplVariant.Single, OrderInWeek = 2, Name = "Pull — Deadlift Focus" };
+        var pull = new PplDayTemplate { DayType = PplDayType.Pull, OrderInWeek = 2, Name = "Pull — Deadlift Focus" };
         pull.ExerciseSlots = PullASlots(pull);
 
-        var legs = new PplDayTemplate { PplProgramId = programId, DayType = PplDayType.Legs, Variant = PplVariant.Single, OrderInWeek = 3, Name = "Legs — Squat Focus" };
+        var legs = new PplDayTemplate { DayType = PplDayType.Legs, OrderInWeek = 3, Name = "Legs — Squat Focus" };
         legs.ExerciseSlots = LegsASlots(legs);
 
         return [push, pull, legs];
     }
 
-    private static List<PplDayTemplate> BuildSixDayTemplates(int programId)
+    private static List<PplDayTemplate> BuildFiveDayTemplates()
     {
-        var pushA = new PplDayTemplate { PplProgramId = programId, DayType = PplDayType.Push, Variant = PplVariant.A, OrderInWeek = 1, Name = "Push A — Bench Focus" };
+        var push = new PplDayTemplate { DayType = PplDayType.Push, OrderInWeek = 1, Name = "Push — Bench Focus" };
+        push.ExerciseSlots =
+        [
+            Slot(push, 1, "Barbell Bench Press", MuscleGroup.Chest, 4, 5, 8),
+            Slot(push, 2, "DB Shoulder Press", MuscleGroup.Shoulders, 3, 8, 12, inc: 2.5),
+            Slot(push, 3, "Lateral Raise", MuscleGroup.Shoulders, 3, 12, 15, inc: 2.5),
+            Slot(push, 4, "Tricep Pushdown", MuscleGroup.Triceps, 3, 10, 15, inc: 2.5),
+        ];
+
+        var pull = new PplDayTemplate { DayType = PplDayType.Pull, OrderInWeek = 2, Name = "Pull — Back and Biceps" };
+        pull.ExerciseSlots =
+        [
+            Slot(pull, 1, "Lat Pulldown", MuscleGroup.Back, 3, 8, 12, inc: 2.5),
+            Slot(pull, 2, "Chest-Supported Row", MuscleGroup.Back, 3, 8, 12, inc: 2.5),
+            Slot(pull, 3, "Face Pulls", MuscleGroup.RearDelts, 3, 12, 20, inc: 2.5),
+            Slot(pull, 4, "Dumbbell Curl", MuscleGroup.Biceps, 3, 10, 15, inc: 2.5),
+        ];
+
+        var legs = new PplDayTemplate { DayType = PplDayType.Legs, OrderInWeek = 3, Name = "Legs — Squat Focus" };
+        legs.ExerciseSlots =
+        [
+            Slot(legs, 1, "Back Squat", MuscleGroup.Quads, 4, 5, 8, inc: 10),
+            Slot(legs, 2, "Leg Press", MuscleGroup.Quads, 3, 10, 15, inc: 10),
+            Slot(legs, 3, "Leg Curl", MuscleGroup.Hamstrings, 3, 10, 15, inc: 2.5),
+            Slot(legs, 4, "Standing Calf Raise", MuscleGroup.Calves, 3, 12, 20),
+        ];
+
+        var upper = new PplDayTemplate { DayType = PplDayType.Upper, OrderInWeek = 4, Name = "Upper — Press and Pull" };
+        upper.ExerciseSlots =
+        [
+            Slot(upper, 1, "Overhead Press", MuscleGroup.Shoulders, 3, 5, 8),
+            Slot(upper, 2, "Incline DB Press", MuscleGroup.Chest, 3, 8, 12, inc: 2.5),
+            Slot(upper, 3, "Cable Row", MuscleGroup.Back, 3, 8, 12, inc: 2.5),
+            Slot(upper, 4, "Chin-Ups", MuscleGroup.Back, 3, 6, 10, inc: 0, bodyweight: true),
+            Slot(upper, 5, "Hammer Curl", MuscleGroup.Biceps, 2, 10, 15, inc: 2.5),
+        ];
+
+        var lower = new PplDayTemplate { DayType = PplDayType.Lower, OrderInWeek = 5, Name = "Lower — Deadlift Focus" };
+        lower.ExerciseSlots =
+        [
+            Slot(lower, 1, "Conventional Deadlift", MuscleGroup.Back, 3, 4, 6, inc: 10),
+            Slot(lower, 2, "Bulgarian Split Squat", MuscleGroup.Glutes, 3, 8, 12, inc: 2.5),
+            Slot(lower, 3, "Seated Leg Curl", MuscleGroup.Hamstrings, 3, 10, 15, inc: 2.5),
+            Slot(lower, 4, "Seated Calf Raise", MuscleGroup.Calves, 3, 12, 20, inc: 2.5),
+        ];
+
+        return [push, pull, legs, upper, lower];
+    }
+
+    private static List<PplDayTemplate> BuildSixDayTemplates()
+    {
+        var pushA = new PplDayTemplate { DayType = PplDayType.Push, Variant = PplVariant.A, OrderInWeek = 1, Name = "Push A — Bench Focus" };
         pushA.ExerciseSlots = PushASlots(pushA);
 
-        var pullA = new PplDayTemplate { PplProgramId = programId, DayType = PplDayType.Pull, Variant = PplVariant.A, OrderInWeek = 2, Name = "Pull A — Deadlift Focus" };
+        var pullA = new PplDayTemplate { DayType = PplDayType.Pull, Variant = PplVariant.A, OrderInWeek = 2, Name = "Pull A — Deadlift Focus" };
         pullA.ExerciseSlots = PullASlots(pullA);
 
-        var legsA = new PplDayTemplate { PplProgramId = programId, DayType = PplDayType.Legs, Variant = PplVariant.A, OrderInWeek = 3, Name = "Legs A — Squat Focus" };
+        var legsA = new PplDayTemplate { DayType = PplDayType.Legs, Variant = PplVariant.A, OrderInWeek = 3, Name = "Legs A — Squat Focus" };
         legsA.ExerciseSlots = LegsASlots(legsA);
 
-        var pushB = new PplDayTemplate { PplProgramId = programId, DayType = PplDayType.Push, Variant = PplVariant.B, OrderInWeek = 4, Name = "Push B — OHP Focus" };
+        var pushB = new PplDayTemplate { DayType = PplDayType.Push, Variant = PplVariant.B, OrderInWeek = 4, Name = "Push B — OHP Focus" };
         pushB.ExerciseSlots = PushBSlots(pushB);
 
-        var pullB = new PplDayTemplate { PplProgramId = programId, DayType = PplDayType.Pull, Variant = PplVariant.B, OrderInWeek = 5, Name = "Pull B — Row Focus" };
+        var pullB = new PplDayTemplate { DayType = PplDayType.Pull, Variant = PplVariant.B, OrderInWeek = 5, Name = "Pull B — Row Focus" };
         pullB.ExerciseSlots = PullBSlots(pullB);
 
-        var legsB = new PplDayTemplate { PplProgramId = programId, DayType = PplDayType.Legs, Variant = PplVariant.B, OrderInWeek = 6, Name = "Legs B — Hip-Hinge Focus" };
+        var legsB = new PplDayTemplate { DayType = PplDayType.Legs, Variant = PplVariant.B, OrderInWeek = 6, Name = "Legs B — Hip-Hinge Focus" };
         legsB.ExerciseSlots = LegsBSlots(legsB);
 
         return [pushA, pullA, legsA, pushB, pullB, legsB];
@@ -729,7 +808,7 @@ public class PplProgramService(
         double inc = 5, bool bodyweight = false) =>
         new()
         {
-            PplDayTemplateId = template.Id,
+            DayTemplate = template,
             OrderInDay = order,
             ExerciseName = name,
             MuscleGroup = muscle,
