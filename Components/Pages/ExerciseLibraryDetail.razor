@@ -25,6 +25,45 @@
     }
     else
     {
+        var videoUrl = ExerciseHelpVideoLinks.GetWatchUrl(exercise);
+        <div class="setup-card mb-3">
+            <div class="flex flex-wrap gap-1 items-center">
+                <a class="btn btn-primary" href="@(videoUrl ?? ExerciseHelpVideoLinks.GetSearchUrl(exercise))"
+                   target="_blank" rel="noopener noreferrer">
+                    @(videoUrl is null ? "Find a video on YouTube" : "Watch help video on YouTube")
+                </a>
+                @if (!editingVideo)
+                {
+                    <button type="button" class="btn btn-outline" @onclick="() => EditVideo(videoUrl)">
+                        @(videoUrl is null ? "Add video link" : "Edit video link")
+                    </button>
+                }
+            </div>
+            @if (editingVideo)
+            {
+                <form class="mt-3" @onsubmit="() => SaveVideoAsync(videoInput)" @onsubmit:preventDefault>
+                    <div class="form-group">
+                        <label class="form-label" for="exercise-youtube">YouTube video link</label>
+                        <input id="exercise-youtube" class="form-control" type="url" maxlength="2048" required
+                               @bind="videoInput" @bind:event="oninput" disabled="@savingVideo" />
+                    </div>
+                    @if (videoError is not null)
+                    {
+                        <div class="alert alert-danger" role="alert">@videoError</div>
+                    }
+                    <div class="flex flex-wrap gap-1 items-center">
+                        <button type="submit" class="btn btn-primary" disabled="@savingVideo">Save video link</button>
+                        <button type="button" class="btn btn-ghost" disabled="@savingVideo" @onclick="() => editingVideo = false">Cancel</button>
+                        @if (exercise.HelpVideoOverrides.Count > 0)
+                        {
+                            <button type="button" class="btn btn-outline" disabled="@savingVideo" @onclick="() => SaveVideoAsync(null)">
+                                @(exercise.UserId is null ? "Restore default video" : "Clear video link")
+                            </button>
+                        }
+                    </div>
+                </form>
+            }
+        </div>
         <div class="setup-card">
             <dl>
                 <dt>Primary muscle</dt>
@@ -55,13 +94,50 @@
 
     private ExerciseDefinition? exercise;
     private bool loading = true;
+    private bool editingVideo;
+    private bool savingVideo;
+    private string videoInput = string.Empty;
+    private string? videoError;
 
     protected override async Task OnParametersSetAsync()
     {
         // Load once the circuit is interactive; prerender shows the loading state instead of querying twice.
         if (!RendererInfo.IsInteractive) return;
 
+        loading = true;
+        editingVideo = false;
         exercise = await Library.GetExerciseAsync(Id);
         loading = false;
+    }
+
+    private void EditVideo(string? videoUrl)
+    {
+        videoInput = videoUrl ?? string.Empty;
+        videoError = null;
+        editingVideo = true;
+    }
+
+    private async Task SaveVideoAsync(string? youtubeUrl)
+    {
+        var exerciseId = Id;
+        savingVideo = true;
+        videoError = null;
+        try
+        {
+            await Library.UpdateHelpVideoAsync(exerciseId, youtubeUrl);
+            if (Id == exerciseId)
+            {
+                exercise = await Library.GetExerciseAsync(exerciseId);
+                editingVideo = false;
+            }
+        }
+        catch (ArgumentException ex)
+        {
+            videoError = ex.Message;
+        }
+        finally
+        {
+            savingVideo = false;
+        }
     }
 }

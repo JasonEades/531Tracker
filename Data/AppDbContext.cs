@@ -42,6 +42,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
     public DbSet<PplDayTemplate> PplDayTemplates => Set<PplDayTemplate>();
     public DbSet<PplExerciseSlot> PplExerciseSlots => Set<PplExerciseSlot>();
     public DbSet<ExerciseDefinition> ExerciseDefinitions => Set<ExerciseDefinition>();
+    public DbSet<ExerciseHelpVideoOverride> ExerciseHelpVideoOverrides => Set<ExerciseHelpVideoOverride>();
     public DbSet<PplSession> PplSessions => Set<PplSession>();
     public DbSet<PplSessionExercise> PplSessionExercises => Set<PplSessionExercise>();
     public DbSet<PplSessionSet> PplSessionSets => Set<PplSessionSet>();
@@ -228,6 +229,19 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
             entity.HasOne(e => e.User)
                   .WithMany()
                   .HasForeignKey(e => e.UserId)
+                  .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<ExerciseHelpVideoOverride>(entity =>
+        {
+            entity.HasKey(e => new { e.UserId, e.ExerciseDefinitionId });
+            entity.HasOne<ApplicationUser>()
+                  .WithMany()
+                  .HasForeignKey(e => e.UserId)
+                  .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<ExerciseDefinition>()
+                  .WithMany(e => e.HelpVideoOverrides)
+                  .HasForeignKey(e => e.ExerciseDefinitionId)
                   .OnDelete(DeleteBehavior.Cascade);
         });
 

@@ -1538,6 +1538,27 @@ namespace FiveThreeOneTracker.Migrations
                         });
                 });
 
+            modelBuilder.Entity("FiveThreeOneTracker.Models.ExerciseHelpVideoOverride", b =>
+                {
+                    b.Property<string>("UserId")
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<int>("ExerciseDefinitionId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("VideoId")
+                        .IsRequired()
+                        .HasMaxLength(11)
+                        .HasColumnType("character varying(11)");
+
+                    b.HasKey("UserId", "ExerciseDefinitionId");
+
+                    b.HasIndex("ExerciseDefinitionId");
+
+                    b.ToTable("ExerciseHelpVideoOverrides");
+                });
+
             modelBuilder.Entity("FiveThreeOneTracker.Models.GoogleHealthConnection", b =>
                 {
                     b.Property<int>("Id")
@@ -2671,6 +2692,21 @@ namespace FiveThreeOneTracker.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("FiveThreeOneTracker.Models.ExerciseHelpVideoOverride", b =>
+                {
+                    b.HasOne("FiveThreeOneTracker.Models.ExerciseDefinition", null)
+                        .WithMany("HelpVideoOverrides")
+                        .HasForeignKey("ExerciseDefinitionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("FiveThreeOneTracker.Models.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("FiveThreeOneTracker.Models.GoogleHealthConnection", b =>
                 {
                     b.HasOne("FiveThreeOneTracker.Models.ApplicationUser", "User")
@@ -2989,6 +3025,11 @@ namespace FiveThreeOneTracker.Migrations
             modelBuilder.Entity("FiveThreeOneTracker.Models.DailyStepRecord", b =>
                 {
                     b.Navigation("CardioEntry");
+                });
+
+            modelBuilder.Entity("FiveThreeOneTracker.Models.ExerciseDefinition", b =>
+                {
+                    b.Navigation("HelpVideoOverrides");
                 });
 
             modelBuilder.Entity("FiveThreeOneTracker.Models.Lift", b =>

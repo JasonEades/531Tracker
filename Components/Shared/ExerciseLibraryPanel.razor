@@ -50,8 +50,9 @@
         <div class="exercise-index">
             @foreach (var exercise in exercises)
             {
-                <button class="exercise-index-row" @onclick="() => OpenExercise(exercise.Id)">
-                    <div class="exercise-index-main">
+                var videoUrl = ExerciseHelpVideoLinks.GetWatchUrl(exercise);
+                <div class="exercise-index-row exercise-library-entry">
+                    <a class="exercise-library-entry-main" href="@($"/exercise-library/{exercise.Id}")">
                         <div class="exercise-index-name">@exercise.Name</div>
                         <div class="exercise-index-meta">
                             @exercise.PrimaryMuscle · @exercise.Equipment · @exercise.MovementType
@@ -60,9 +61,13 @@
                                 <span> · Custom</span>
                             }
                         </div>
-                    </div>
-                    <span aria-hidden="true">›</span>
-                </button>
+                    </a>
+                    <a class="btn btn-outline btn-sm" href="@(videoUrl ?? ExerciseHelpVideoLinks.GetSearchUrl(exercise))"
+                       target="_blank" rel="noopener noreferrer"
+                       aria-label="@(videoUrl is null ? $"Find a YouTube video for {exercise.Name} (opens in a new tab)" : $"Watch the help video for {exercise.Name} on YouTube (opens in a new tab)")">
+                        @(videoUrl is null ? "Find a video" : "Help video")
+                    </a>
+                </div>
             }
         </div>
     }
@@ -137,6 +142,10 @@
             <label class="form-label" for="custom-instructions">Instructions</label>
             <textarea id="custom-instructions" class="form-control" maxlength="2000" rows="3" @bind="customInstructions"></textarea>
         </div>
+        <div class="form-group">
+            <label class="form-label" for="custom-youtube">YouTube video link (optional)</label>
+            <input id="custom-youtube" class="form-control" type="url" maxlength="2048" @bind="customYoutubeUrl" />
+        </div>
         @if (!string.IsNullOrWhiteSpace(error))
         {
             <div class="alert alert-danger">@error</div>
@@ -161,6 +170,7 @@
     private string customEquipment = string.Empty;
     private string customMovementType = string.Empty;
     private string customInstructions = string.Empty;
+    private string customYoutubeUrl = string.Empty;
     private string? error;
     private bool loading = true;
     private bool saving;
@@ -212,8 +222,6 @@
         exercises = await Library.GetExercisesAsync(search, muscle, equipmentFilter);
     }
 
-    private void OpenExercise(int id) => Nav.NavigateTo($"/exercise-library/{id}");
-
     private async Task CreateCustomExercise()
     {
         saving = true;
@@ -222,7 +230,7 @@
         {
             var exercise = await Library.CreateCustomExerciseAsync(
                 customName, customMuscle, customSecondaryMuscles, customEquipment,
-                customMovementType, customInstructions);
+                customMovementType, customInstructions, customYoutubeUrl);
             Nav.NavigateTo($"/exercise-library/{exercise.Id}");
         }
         catch (ArgumentException ex)

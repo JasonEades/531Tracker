@@ -30,4 +30,6 @@ public class ExerciseDefinition
     public string? UserId { get; set; }
 
     public ApplicationUser? User { get; set; }
+
+    public ICollection<ExerciseHelpVideoOverride> HelpVideoOverrides { get; set; } = [];
 }

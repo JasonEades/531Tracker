@@ -43,6 +43,51 @@ public sealed class ExerciseLibraryTests
     }
 
     [Fact]
+    public async Task HelpVideoUpdatesArePrivateAndCanBeReplacedOrReset()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options;
+        await using var context = new AppDbContext(options);
+        await context.Database.EnsureCreatedAsync();
+        context.Users.AddRange(new ApplicationUser { Id = "owner" }, new ApplicationUser { Id = "other" });
+        await context.SaveChangesAsync();
+
+        var owner = new ExerciseLibraryService(context, new TestCurrentUserService("owner"));
+        var other = new ExerciseLibraryService(context, new TestCurrentUserService("other"));
+        const int benchPressId = -1;
+        var defaultUrl = ExerciseHelpVideoLinks.GetWatchUrl((await owner.GetExerciseAsync(benchPressId))!);
+        Assert.NotNull(defaultUrl);
+
+        await owner.UpdateHelpVideoAsync(benchPressId, "https://youtu.be/CayG6UYqL8g?si=share");
+        Assert.Equal("https://www.youtube.com/watch?v=CayG6UYqL8g",
+            ExerciseHelpVideoLinks.GetWatchUrl((await owner.GetExerciseAsync(benchPressId))!));
+        Assert.Equal(defaultUrl, ExerciseHelpVideoLinks.GetWatchUrl((await other.GetExerciseAsync(benchPressId))!));
+
+        await owner.UpdateHelpVideoAsync(benchPressId, "https://www.youtube.com/shorts/3VcKaXpzqRo");
+        Assert.Equal("https://www.youtube.com/watch?v=3VcKaXpzqRo",
+            ExerciseHelpVideoLinks.GetWatchUrl((await owner.GetExercisesAsync(search: "Barbell Bench Press"))
+                .Single(exercise => exercise.Id == benchPressId)));
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            owner.UpdateHelpVideoAsync(benchPressId, "https://www.youtube.com.example.org/watch?v=CayG6UYqL8g"));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            owner.UpdateHelpVideoAsync(benchPressId, "https://www.youtube.com/results?search_query=bench"));
+        await owner.UpdateHelpVideoAsync(benchPressId, null);
+        Assert.Equal(defaultUrl, ExerciseHelpVideoLinks.GetWatchUrl((await owner.GetExerciseAsync(benchPressId))!));
+
+        var custom = await owner.CreateCustomExerciseAsync(
+            "Private Bench Press", MuscleGroup.Chest, "Triceps", "Barbell", "Horizontal push", "Press.",
+            "https://m.youtube.com/watch?v=CayG6UYqL8g");
+        Assert.Equal("https://www.youtube.com/watch?v=CayG6UYqL8g",
+            ExerciseHelpVideoLinks.GetWatchUrl((await owner.GetExerciseAsync(custom.Id))!));
+        await Assert.ThrowsAsync<ArgumentException>(() => other.UpdateHelpVideoAsync(custom.Id, "https://youtu.be/hWbUlkb5Ms4"));
+        await owner.UpdateHelpVideoAsync(custom.Id, null);
+        Assert.Null(ExerciseHelpVideoLinks.GetWatchUrl((await owner.GetExerciseAsync(custom.Id))!));
+        Assert.Contains("Private%20Bench%20Press", ExerciseHelpVideoLinks.GetSearchUrl(custom));
+    }
+
+    [Fact]
     public async Task PplWorkoutCanSelectCatalogExerciseAndGeneratedSessionKeepsNameSnapshot()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
@@ -136,7 +181,10 @@ public sealed class ExerciseLibraryTests
 
         await migrator.MigrateAsync();
 
-        Assert.Equal(77, await context.ExerciseDefinitions.CountAsync(exercise => exercise.UserId == null));
+        var catalog = await new ExerciseLibraryService(context, new TestCurrentUserService("owner")).GetExercisesAsync();
+        Assert.Equal(77, catalog.Count(exercise => exercise.UserId == null));
+        Assert.All(catalog.Where(exercise => exercise.UserId == null), exercise =>
+            Assert.StartsWith("https://www.youtube.com/watch?v=", ExerciseHelpVideoLinks.GetWatchUrl(exercise)));
         var legacySlots = await context.PplExerciseSlots.OrderBy(slot => slot.OrderInDay).ToListAsync();
         Assert.Equal("Barbell Bench Press", legacySlots[0].ExerciseName);
         Assert.Equal(-1, legacySlots[0].ExerciseDefinitionId);
