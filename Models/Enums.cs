@@ -77,7 +77,15 @@ public enum BbbMode
 
 // ── PPL ──────────────────────────────────────────────────────────────────────
 
-public enum PplDayType { Push, Pull, Legs, Upper, Lower }
+public enum TrainingSplit { Ppl = 0, FullBody = 1 }
+
+public enum PplDayType { Push, Pull, Legs, Upper, Lower, FullBody }
+
+public static class PplDayTypeExtensions
+{
+    public static string GetDisplayName(this PplDayType type) =>
+        type == PplDayType.FullBody ? PplProgram.FullBodyName : type.ToString();
+}
 
 public enum PplVariant { Single, A, B }
 

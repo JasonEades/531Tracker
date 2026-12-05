@@ -8,7 +8,7 @@
 @inject IPlateCalculatorService PlateCalc
 @inject NavigationManager Nav
 
-<PageTitle>PPL Session — Jason's Garage Lab</PageTitle>
+<PageTitle>@(session?.DayTemplate.Name ?? "Workout Session") — Jason's Garage Lab</PageTitle>
 
 @if (loading)
 {
@@ -35,7 +35,7 @@ else
                 <div class="workout-meta-line">
                     @session.Program.Name
                     <span class="badge @(session.IsSkipped ? "badge-muted" : GetStatusBadgeClass(session.Status)) ml-1">@(session.IsSkipped ? "Skipped" : GetStatusLabel(session.Status))</span>
-                    <span class="badge @GetDayTypeBadge(session.DayTemplate.DayType) ml-1">@session.DayTemplate.DayType</span>
+                    <span class="badge @GetDayTypeBadge(session.DayTemplate.DayType) ml-1">@session.DayTemplate.DayType.GetDisplayName()</span>
                 </div>
             </div>
         </div>
@@ -180,7 +180,7 @@ else
                         </div>
                         @if (swapWeightSources.TryGetValue(exercise.Id, out var history))
                         {
-                            <div class="set-last-label">From PPL: @DisplayWeight(history.Weight) lb@(history.LoggedReps is int reps ? $" × {reps}" : "")</div>
+                            <div class="set-last-label">From @history.Source: @DisplayWeight(history.Weight) lb@(history.LoggedReps is int reps ? $" × {reps}" : "")</div>
                         }
                     </div>
                     @if (canSwap && swapExerciseId != exercise.Id)

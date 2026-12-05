@@ -1,0 +1,349 @@
+@inject IPplProgramService PplService
+@inject IAccessoryService AccessoryService
+@inject NavigationManager Nav
+
+<PageTitle>@SetupTitle — Jason's Garage Lab</PageTitle>
+
+<div class="program-setup">
+    <div class="setup-header">
+        <button class="btn btn-ghost btn-sm back-btn" @onclick='() => Nav.NavigateTo("/")'>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+            Back
+        </button>
+        <h1>@SetupTitle</h1>
+        <p class="setup-sub">@(IsFullBody ? "Train your whole body in each workout." : "Choose a 3-, 5-, or 6-day training split.")</p>
+    </div>
+
+    <div class="setup-card">
+        <div class="form-group">
+            <label class="form-label">Program Name</label>
+            <input class="form-control" type="text" @bind="programName" maxlength="100"
+                   disabled="@(loading || createdProgram is not null)" />
+        </div>
+
+        @if (IsFullBody)
+        {
+            <div class="form-group">
+                <div class="days-range-header">
+                    <label class="form-label" for="full-body-days">Training Days per Week</label>
+                    <span class="days-label">@selectedDays days</span>
+                </div>
+                <input id="full-body-days" class="days-range" type="range"
+                       min="@PplProgram.FullBodyMinDays" max="@PplProgram.FullBodyMaxDays" step="1"
+                       @bind="selectedDays" @bind:event="oninput" disabled="@(loading || createdProgram is not null)" />
+                <div class="days-range-limits" aria-hidden="true">
+                    <span>@PplProgram.FullBodyMinDays</span>
+                    <span>@PplProgram.FullBodyMaxDays</span>
+                </div>
+            </div>
+        }
+        else
+        {
+            <div class="form-group">
+                <label class="form-label">Training Days per Week</label>
+                <div class="days-picker">
+                    @foreach (var opt in new[] { (3, "3 Days", "Push / Pull / Legs — once per week. Great for beginners and intermediates."),
+                                                 (PplProgram.UpperLowerDaysPerWeek, "PPL UL · 5 Days", "Push / Pull / Legs / Upper / Lower"),
+                                                 (6, "6 Days", "Push A/B · Pull A/B · Legs A/B — each muscle twice per week. Best for intermediate/advanced lifters.") })
+                    {
+                        <button class="days-option @(selectedDays == opt.Item1 ? "selected" : "")"
+                                aria-pressed="@(selectedDays == opt.Item1 ? "true" : "false")"
+                                disabled="@(loading || createdProgram is not null)"
+                                @onclick="() => SelectSplit(opt.Item1)">
+                            <span class="days-label">@opt.Item2</span>
+                            <span class="days-hint">@opt.Item3</span>
+                        </button>
+                    }
+                </div>
+            </div>
+        }
+
+        <div class="form-group">
+            <label class="form-label">Notes <span style="color:var(--color-text-muted);font-weight:400">(optional)</span></label>
+            <textarea class="form-control" rows="2" @bind="notes" placeholder="Any goals or context for this program…" maxlength="500"
+                      disabled="@(loading || createdProgram is not null)"></textarea>
+        </div>
+    </div>
+
+    @{ var preview = PplProgramService.BuildDefaultTemplates(selectedDays, Split); }
+    @* Day preview *@
+    <div class="preview-section">
+        <div class="preview-title">Weekly Schedule Preview</div>
+        <div class="preview-days">
+            @foreach (var day in preview)
+            {
+                <div class="preview-day @GetDayCss(day.DayType)">
+                    <span class="preview-day-label">Day @day.OrderInWeek</span>
+                    <span class="preview-day-name">@(IsFullBody ? day.Name : GetPplDayName(day))</span>
+                </div>
+            }
+        </div>
+    </div>
+
+    @* Exercise list preview *@
+    <div class="setup-card">
+        <div class="preview-title" style="margin-bottom:var(--space-4)">Default Exercises Included</div>
+        <p class="option-hint" style="margin-bottom:var(--space-4)">
+             These are the exercises included in your program. Starting weights are optional and can be entered now or during your first workout.
+        </p>
+
+        @foreach (var day in preview)
+        {
+            <div class="ex-group">
+                <div class="ex-group-header @GetDayCss(day.DayType)">@day.Name</div>
+                @foreach (var ex in day.ExerciseSlots)
+                {
+                    <div class="ex-row">
+                        <span class="ex-name">@ex.ExerciseName</span>
+                        <span class="ex-meta">@ex.TargetSets×@ex.RepsMin–@ex.RepsMax</span>
+                    </div>
+                }
+            </div>
+        }
+    </div>
+
+    @if (createdProgram is not null)
+    {
+        <div class="setup-card mt-3">
+            <div class="preview-title" style="margin-bottom:var(--space-2)">Set Your Starting Weights</div>
+            <p class="option-hint" style="margin-bottom:var(--space-4)">
+                Starting weights use your workout history when available. You can edit any weight or choose a logged accessory as an alternate source.
+            </p>
+            @foreach (var day in createdProgram.DayTemplates.OrderBy(d => d.OrderInWeek))
+            {
+                <div class="ex-group">
+                    <div class="ex-group-header @GetDayCss(day.DayType)">@day.Name</div>
+                    @foreach (var slot in day.ExerciseSlots.OrderBy(s => s.OrderInDay))
+                    {
+                        <div class="ex-slot">
+                        <div class="ex-row">
+                            <span class="ex-name">@slot.ExerciseName</span>
+                            <span class="ex-meta">@slot.TargetSets×@slot.RepsMin–@slot.RepsMax</span>
+                            @if (slot.IsBodyweight)
+                            {
+                                <span class="badge badge-muted">Bodyweight</span>
+                            }
+                            else
+                            {
+                                <input class="form-control" style="max-width:110px" type="number" min="0" step="any"
+                                       aria-label="@($"Day {day.OrderInWeek}, {slot.ExerciseName} starting weight in pounds")"
+                                       placeholder="Optional"
+                                       @bind="startingWeightDraft[slot.Id]" />
+                                <span class="set-unit">lbs</span>
+                            }
+                        </div>
+                        @if (pplStartingWeights.TryGetValue(slot.Id, out var history) && accessorySource.GetValueOrDefault(slot.Id) == 0)
+                        {
+                            <div class="option-hint ex-source">From @history.Source: @FormatWeight(history.Weight) lb@(history.LoggedReps is int reps ? $" × {reps}" : "")</div>
+                        }
+                        @if (!slot.IsBodyweight && accessoryOptions.Count > 0)
+                        {
+                            var ranked = rankedOptions[slot.Id];
+                            var sourceId = accessorySource.GetValueOrDefault(slot.Id);
+                            <div class="ex-source">
+                                <label class="ex-source-label" for="src-@slot.Id">Use weight from</label>
+                                <select id="src-@slot.Id" class="form-control ex-source-select" value="@sourceId"
+                                        @onchange="e => SelectAccessorySource(slot, e)">
+                                    <option value="0">@(slot.StartingWeight is null ? "Nothing (enter manually)" : history is null ? "Workout history estimate" : $"{history.Source} working weight")</option>
+                                    @if (ranked.Any(r => r.Score >= ExerciseNameMatcher.SuggestThreshold))
+                                    {
+                                        <optgroup label="Likely matches">
+                                            @foreach (var r in ranked.Where(r => r.Score >= ExerciseNameMatcher.SuggestThreshold))
+                                            {
+                                                <option value="@r.Option.AccessoryId">@FormatOption(r.Option, slot)</option>
+                                            }
+                                        </optgroup>
+                                    }
+                                    <optgroup label="All logged accessories">
+                                        @foreach (var r in ranked.Where(r => r.Score < ExerciseNameMatcher.SuggestThreshold))
+                                        {
+                                            <option value="@r.Option.AccessoryId">@FormatOption(r.Option, slot)</option>
+                                        }
+                                    </optgroup>
+                                </select>
+                                @if (autoMatched.Contains(slot.Id) && sourceId != 0)
+                                {
+                                    <span class="badge badge-muted">Auto-matched</span>
+                                }
+                            </div>
+                        }
+                        </div>
+                    }
+                </div>
+            }
+            <p class="option-hint" style="margin-top:var(--space-3)">You can change these weights later. They do not change completed workout history.</p>
+        </div>
+    }
+    @if (!string.IsNullOrWhiteSpace(error))
+    {
+        <div class="alert alert-danger">@error</div>
+    }
+
+    <div class="flex gap-1 mt-3">
+        <button class="btn btn-primary flex-1 btn-lg" @onclick="Submit" disabled="@loading">
+            @(loading ? "Saving…" : createdProgram is null ? "Create Program" : "Save Starting Weights")
+        </button>
+        <button class="btn btn-outline" @onclick='() => Nav.NavigateTo("/")'>Cancel</button>
+    </div>
+</div>
+
+@code {
+    [Parameter]
+    public bool IsFullBody { get; set; }
+
+    [Parameter]
+    public string? InitialDays { get; set; }
+
+    private const string DefaultProgramName = "My PPL Program";
+    private const string UpperLowerProgramName = "My PPL UL Program";
+    private string SetupTitle => IsFullBody ? "New Full Body Program" : "New PPL Program";
+    private TrainingSplit Split => IsFullBody ? TrainingSplit.FullBody : TrainingSplit.Ppl;
+    private string programName = DefaultProgramName;
+    private int selectedDays = 3;
+    private string? notes;
+    private string? error;
+    private bool loading;
+    private PplProgram? createdProgram;
+    private IReadOnlyDictionary<int, PplWeightSuggestion> pplStartingWeights = new Dictionary<int, PplWeightSuggestion>();
+    private Dictionary<int, string?> startingWeightDraft = [];
+    private List<AccessoryWeightOption> accessoryOptions = [];
+    private Dictionary<int, List<RankedAccessory>> rankedOptions = [];
+    private Dictionary<int, int> accessorySource = [];
+    private HashSet<int> autoMatched = [];
+
+    private sealed record RankedAccessory(AccessoryWeightOption Option, double Score);
+
+    protected override void OnInitialized()
+    {
+        if (IsFullBody)
+            programName = "My Full Body Program";
+        else if (int.TryParse(InitialDays, out var days) && days is 3 or PplProgram.UpperLowerDaysPerWeek or 6)
+            SelectSplit(days);
+    }
+
+    private void SelectSplit(int days)
+    {
+        if (programName is DefaultProgramName or UpperLowerProgramName)
+            programName = days == PplProgram.UpperLowerDaysPerWeek ? UpperLowerProgramName : DefaultProgramName;
+        selectedDays = days;
+    }
+
+    private async Task MatchAccessoriesAsync()
+    {
+        accessoryOptions = await AccessoryService.GetLatestWeightsAsync();
+        rankedOptions.Clear();
+        accessorySource.Clear();
+        autoMatched.Clear();
+        if (createdProgram is null || accessoryOptions.Count == 0) return;
+
+        foreach (var slot in createdProgram.DayTemplates.SelectMany(d => d.ExerciseSlots).Where(s => !s.IsBodyweight))
+        {
+            var ranked = accessoryOptions
+                .Select(option => new RankedAccessory(option, ExerciseNameMatcher.Score(slot.ExerciseName, option.Name)))
+                .OrderByDescending(r => r.Score)
+                .ThenBy(r => r.Option.Name, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            rankedOptions[slot.Id] = ranked;
+
+            // Workout-history estimates win; accessories fill exercises that have no estimate yet.
+            var best = ranked[0];
+            if (slot.StartingWeight is null && best.Score >= ExerciseNameMatcher.AutoMatchThreshold)
+            {
+                accessorySource[slot.Id] = best.Option.AccessoryId;
+                startingWeightDraft[slot.Id] = FormatWeight(best.Option.WeightForRepRange(slot.RepsMin, slot.RepsMax));
+                autoMatched.Add(slot.Id);
+            }
+        }
+    }
+
+    private void SelectAccessorySource(PplExerciseSlot slot, ChangeEventArgs e)
+    {
+        var accessoryId = int.TryParse(e.Value?.ToString(), out var id) ? id : 0;
+        var option = accessoryOptions.FirstOrDefault(o => o.AccessoryId == accessoryId);
+        if (option is null)
+        {
+            accessorySource.Remove(slot.Id);
+            startingWeightDraft[slot.Id] = FormatWeight(slot.StartingWeight);
+            return;
+        }
+
+        accessorySource[slot.Id] = option.AccessoryId;
+        startingWeightDraft[slot.Id] = FormatWeight(option.WeightForRepRange(slot.RepsMin, slot.RepsMax));
+    }
+
+    private static string FormatOption(AccessoryWeightOption option, PplExerciseSlot slot)
+    {
+        var target = option.WeightForRepRange(slot.RepsMin, slot.RepsMax);
+        var logged = $"{option.Name}: {option.Weight:0.#} lb × {option.Reps} ({option.LastUsed:MMM d})";
+        return target == option.Weight ? logged : $"{logged} → {target:0.#} lb";
+    }
+
+    private static string? FormatWeight(double? weight) =>
+        weight?.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    private async Task CreateProgram()
+    {
+        if (string.IsNullOrWhiteSpace(programName))
+        {
+            error = "Please enter a program name.";
+            return;
+        }
+        loading = true;
+        error = null;
+        try
+        {
+            var result = await PplService.CreateProgramWithWeightsAsync(programName.Trim(), selectedDays, notes, Split);
+            createdProgram = result.Program;
+            pplStartingWeights = result.StartingWeights;
+            startingWeightDraft = result.Program.DayTemplates
+                .SelectMany(d => d.ExerciseSlots)
+                .ToDictionary(s => s.Id, s => FormatWeight(s.StartingWeight));
+            await MatchAccessoriesAsync();
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private async Task SaveStartingWeights()
+    {
+        if (createdProgram is null) return;
+
+        var weights = startingWeightDraft.ToDictionary(
+            pair => pair.Key,
+            pair => double.TryParse(pair.Value, System.Globalization.NumberStyles.Number,
+                System.Globalization.CultureInfo.InvariantCulture, out var weight) && PplSessionService.IsValidWeight(weight)
+                ? weight
+                : (double?)null);
+        loading = true;
+        error = null;
+        try
+        {
+            await PplService.ConfigureStartingWeightsAsync(createdProgram.Id, weights);
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            loading = false;
+            return;
+        }
+        Nav.NavigateTo("/");
+    }
+
+    private async Task Submit()
+    {
+        if (createdProgram is null)
+            await CreateProgram();
+        else
+            await SaveStartingWeights();
+    }
+
+    private static string GetPplDayName(PplDayTemplate day) =>
+        day.Variant == PplVariant.Single ? day.DayType.GetDisplayName() : $"{day.DayType} {day.Variant}";
+
+    private static string GetDayCss(PplDayType type) => type.ToString().ToLowerInvariant();
+}

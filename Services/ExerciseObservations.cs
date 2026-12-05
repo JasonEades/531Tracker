@@ -27,7 +27,7 @@ public sealed record ExerciseObservation(
     string SessionKey,
     string ProgramKey)
 {
-    public string Source => Kind switch
+    public string Source { get; init; } = Kind switch
     {
         ExerciseObservationKind.Ppl => "PPL",
         ExerciseObservationKind.Additional => "Additional",
@@ -103,7 +103,8 @@ public static class ExerciseObservations
                 Reps = x.ActualReps!.Value,
                 Order = x.SetNumber,
                 x.SessionExercise.PplSessionId,
-                x.SessionExercise.Session.PplProgramId
+                x.SessionExercise.Session.PplProgramId,
+                x.SessionExercise.Session.Program.Split
             })
             .ToListAsync();
 
@@ -151,7 +152,10 @@ public static class ExerciseObservations
                 x.Name.Trim(), x.Date, x.Weight, x.Reps,
                 weightCalculator.CalculateEstimated1RM(x.Weight, x.Reps),
                 ExerciseObservationKind.Ppl, null, x.Order,
-                $"ppl:s{x.PplSessionId}", $"ppl:{x.PplProgramId}")));
+                $"ppl:s{x.PplSessionId}", $"ppl:{x.PplProgramId}")
+            {
+                Source = x.Split == TrainingSplit.FullBody ? PplProgram.FullBodyName : "PPL"
+            }));
 
         results.AddRange(additional
             .Where(x => !string.IsNullOrWhiteSpace(x.Name) && x.Weight > 0)

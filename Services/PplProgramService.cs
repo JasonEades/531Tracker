@@ -11,8 +11,8 @@ public interface IPplProgramService
     Task<PplProgram?> GetProgramWithDetailsAsync(int programId);
     Task<List<PplDayTemplate>> GetWeekWorkoutTemplatesAsync(int programId, int weekNumber);
     Task ConfigureWeekWorkoutsAsync(int programId, int weekNumber, IReadOnlyList<PplWorkoutDayDraft> days);
-    Task<PplProgram> CreateProgramAsync(string name, int daysPerWeek, string? notes = null);
-    Task<PplProgramSetupResult> CreateProgramWithWeightsAsync(string name, int daysPerWeek, string? notes = null);
+    Task<PplProgram> CreateProgramAsync(string name, int daysPerWeek, string? notes = null, TrainingSplit split = TrainingSplit.Ppl);
+    Task<PplProgramSetupResult> CreateProgramWithWeightsAsync(string name, int daysPerWeek, string? notes = null, TrainingSplit split = TrainingSplit.Ppl);
     Task ConfigureStartingWeightsAsync(int programId, IReadOnlyDictionary<int, double?> weights);
     Task SetActiveProgramAsync(int programId);
     Task PauseProgramAsync(int programId);
@@ -66,7 +66,7 @@ public class PplProgramService(
 
         var userId = await userContext.GetUserIdAsync();
         var hasProgram = await db.PplPrograms.AnyAsync(p => p.Id == programId && p.UserId == userId);
-        if (!hasProgram) throw new InvalidOperationException("PPL program was not found.");
+        if (!hasProgram) throw new InvalidOperationException("Training program was not found.");
 
         var templates = await db.PplDayTemplates
             .Include(d => d.ExerciseSlots.OrderBy(s => s.OrderInDay))
@@ -92,7 +92,7 @@ public class PplProgramService(
 
         var userId = await userContext.GetUserIdAsync();
         var program = await db.PplPrograms.FirstOrDefaultAsync(p => p.Id == programId && p.UserId == userId)
-            ?? throw new InvalidOperationException("PPL program was not found.");
+            ?? throw new InvalidOperationException("Training program was not found.");
 
         var defaults = await db.PplDayTemplates
             .Include(d => d.ExerciseSlots)
@@ -206,18 +206,20 @@ public class PplProgramService(
         await db.SaveChangesAsync();
     }
 
-    public async Task<PplProgram> CreateProgramAsync(string name, int daysPerWeek, string? notes = null) =>
-        (await CreateProgramWithWeightsAsync(name, daysPerWeek, notes)).Program;
+    public async Task<PplProgram> CreateProgramAsync(string name, int daysPerWeek, string? notes = null, TrainingSplit split = TrainingSplit.Ppl) =>
+        (await CreateProgramWithWeightsAsync(name, daysPerWeek, notes, split)).Program;
 
-    public async Task<PplProgramSetupResult> CreateProgramWithWeightsAsync(string name, int daysPerWeek, string? notes = null)
+    public async Task<PplProgramSetupResult> CreateProgramWithWeightsAsync(
+        string name, int daysPerWeek, string? notes = null, TrainingSplit split = TrainingSplit.Ppl)
     {
-        var templates = BuildDefaultTemplates(daysPerWeek);
+        var templates = BuildDefaultTemplates(daysPerWeek, split);
         var userId = await userContext.GetUserIdAsync();
         var program = new PplProgram
         {
             UserId = userId,
             Name = name,
             DaysPerWeek = daysPerWeek,
+            Split = split,
             Notes = notes,
             IsActive = true,
             CreatedAt = DateTime.UtcNow,
@@ -364,7 +366,7 @@ public class PplProgramService(
     {
         var userId = await userContext.GetUserIdAsync();
         if (!await db.PplPrograms.AnyAsync(p => p.Id == programId && p.UserId == userId))
-            throw new InvalidOperationException("PPL program was not found.");
+            throw new InvalidOperationException("Training program was not found.");
 
         var completedCount = await db.PplSessions
             .CountAsync(s => s.PplProgramId == programId && s.Status == WorkoutStatus.Completed);
@@ -517,7 +519,7 @@ public class PplProgramService(
     private async Task EnsureProgramOwnedAsync(int programId, string userId)
     {
         if (!await db.PplPrograms.AnyAsync(p => p.Id == programId && p.UserId == userId))
-            throw new InvalidOperationException("PPL program was not found.");
+            throw new InvalidOperationException("Training program was not found.");
     }
 
     private Task<PplSession?> LoadOpenSessionAsync(int programId, string userId) =>
@@ -645,13 +647,85 @@ public class PplProgramService(
 
     // ── Template builders ──────────────────────────────────────────────────────
 
-    internal static List<PplDayTemplate> BuildDefaultTemplates(int daysPerWeek) => daysPerWeek switch
+    internal static List<PplDayTemplate> BuildDefaultTemplates(int daysPerWeek, TrainingSplit split = TrainingSplit.Ppl) => split switch
+    {
+        TrainingSplit.Ppl => BuildPplTemplates(daysPerWeek),
+        TrainingSplit.FullBody => BuildFullBodyTemplates(daysPerWeek),
+        _ => throw new ArgumentOutOfRangeException(nameof(split))
+    };
+
+    private static List<PplDayTemplate> BuildPplTemplates(int daysPerWeek) => daysPerWeek switch
     {
         3 => BuildThreeDayTemplates(),
         PplProgram.UpperLowerDaysPerWeek => BuildFiveDayTemplates(),
         6 => BuildSixDayTemplates(),
         _ => throw new ArgumentOutOfRangeException(nameof(daysPerWeek), "Choose a 3-, 5-, or 6-day PPL split.")
     };
+
+    private static List<PplDayTemplate> BuildFullBodyTemplates(int daysPerWeek)
+    {
+        if (daysPerWeek is < PplProgram.FullBodyMinDays or > PplProgram.FullBodyMaxDays)
+            throw new ArgumentOutOfRangeException(nameof(daysPerWeek), "Choose 2–6 Full Body training days per week.");
+
+        var sets = daysPerWeek <= 3 ? 3 : 2;
+        var squat = new PplDayTemplate { DayType = PplDayType.FullBody, OrderInWeek = 1, Name = "Full Body A — Squat Focus" };
+        squat.ExerciseSlots =
+        [
+            Slot(squat, 1, "Back Squat", MuscleGroup.Quads, sets, 5, 8, inc: 10),
+            Slot(squat, 2, "Barbell Bench Press", MuscleGroup.Chest, sets, 6, 10),
+            Slot(squat, 3, "Cable Row", MuscleGroup.Back, sets, 8, 12, inc: 2.5)
+        ];
+
+        var deadlift = new PplDayTemplate { DayType = PplDayType.FullBody, OrderInWeek = 2, Name = "Full Body B — Deadlift Focus" };
+        deadlift.ExerciseSlots =
+        [
+            Slot(deadlift, 1, "Conventional Deadlift", MuscleGroup.Back, sets, 4, 6, inc: 10),
+            Slot(deadlift, 2, "Overhead Press", MuscleGroup.Shoulders, sets, 6, 10),
+            Slot(deadlift, 3, "Lat Pulldown", MuscleGroup.Back, sets, 8, 12, inc: 2.5)
+        ];
+
+        var bench = new PplDayTemplate { DayType = PplDayType.FullBody, OrderInWeek = 3, Name = "Full Body C — Bench Focus" };
+        bench.ExerciseSlots =
+        [
+            Slot(bench, 1, "Barbell Bench Press", MuscleGroup.Chest, sets, 5, 8),
+            Slot(bench, 2, "Leg Press", MuscleGroup.Quads, sets, 10, 15, inc: 10),
+            Slot(bench, 3, "Dumbbell Row", MuscleGroup.Back, sets, 8, 12, inc: 2.5)
+        ];
+
+        if (daysPerWeek <= 3)
+        {
+            squat.ExerciseSlots.Add(Slot(squat, 4, "Leg Curl", MuscleGroup.Hamstrings, 2, 10, 15, inc: 2.5));
+            deadlift.ExerciseSlots.Add(Slot(deadlift, 4, "Bulgarian Split Squat", MuscleGroup.Glutes, 2, 8, 12, inc: 2.5));
+            bench.ExerciseSlots.Add(Slot(bench, 4, "Ab Wheel", MuscleGroup.Core, 2, 8, 12, bodyweight: true));
+        }
+
+        var hinge = new PplDayTemplate { DayType = PplDayType.FullBody, OrderInWeek = 4, Name = "Full Body D — Hinge Focus" };
+        hinge.ExerciseSlots =
+        [
+            Slot(hinge, 1, "Romanian Deadlift", MuscleGroup.Hamstrings, sets, 8, 12),
+            Slot(hinge, 2, "Incline DB Press", MuscleGroup.Chest, sets, 8, 12, inc: 2.5),
+            Slot(hinge, 3, "Lat Pulldown", MuscleGroup.Back, sets, 10, 15, inc: 2.5)
+        ];
+
+        var press = new PplDayTemplate { DayType = PplDayType.FullBody, OrderInWeek = 5, Name = "Full Body E — Overhead Press Focus" };
+        press.ExerciseSlots =
+        [
+            Slot(press, 1, "Overhead Press", MuscleGroup.Shoulders, sets, 5, 8),
+            Slot(press, 2, "Bulgarian Split Squat", MuscleGroup.Glutes, sets, 8, 12, inc: 2.5),
+            Slot(press, 3, "Cable Row", MuscleGroup.Back, sets, 10, 15, inc: 2.5)
+        ];
+
+        var volume = new PplDayTemplate { DayType = PplDayType.FullBody, OrderInWeek = 6, Name = "Full Body F — Accessory Focus" };
+        volume.ExerciseSlots =
+        [
+            Slot(volume, 1, "Seated Leg Curl", MuscleGroup.Hamstrings, sets, 10, 15, inc: 2.5),
+            Slot(volume, 2, "Dumbbell Bench Press", MuscleGroup.Chest, sets, 10, 15, inc: 2.5),
+            Slot(volume, 3, "Dumbbell Row", MuscleGroup.Back, sets, 10, 15, inc: 2.5)
+        ];
+
+        PplDayTemplate[] rotation = [squat, deadlift, bench, hinge, press, volume];
+        return rotation.Take(daysPerWeek).ToList();
+    }
 
     private static List<PplDayTemplate> BuildThreeDayTemplates()
     {

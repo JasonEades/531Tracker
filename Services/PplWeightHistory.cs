@@ -4,12 +4,12 @@ using Microsoft.EntityFrameworkCore;
 
 namespace FiveThreeOneTracker.Services;
 
-public sealed record PplWeightSuggestion(double Weight, int? LoggedReps, DateTime OccurredOn);
+public sealed record PplWeightSuggestion(double Weight, int? LoggedReps, DateTime OccurredOn, string Source);
 
-/// <summary>Starting weights from the user's latest logged PPL working sets.</summary>
+/// <summary>Starting weights from the user's latest logged working sets in PPL and Full Body programs.</summary>
 internal sealed class PplWeightHistory(IReadOnlyList<PplWeightHistory.LoggedSet> latestSets)
 {
-    internal sealed record LoggedSet(string Name, double Weight, int? Reps, DateTime OccurredOn);
+    internal sealed record LoggedSet(string Name, double Weight, int? Reps, DateTime OccurredOn, TrainingSplit Split);
 
     public static async Task<PplWeightHistory> LoadAsync(AppDbContext db, string userId, PplSession? beforeSession = null)
     {
@@ -31,7 +31,7 @@ internal sealed class PplWeightHistory(IReadOnlyList<PplWeightHistory.LoggedSet>
             .ThenByDescending(s => s.SetNumber)
             .ThenByDescending(s => s.Id)
             .Select(s => new LoggedSet(s.SessionExercise.ExerciseName, s.ActualWeight!.Value, s.ActualReps,
-                s.SessionExercise.Session.OccurredOn))
+                s.SessionExercise.Session.OccurredOn, s.SessionExercise.Session.Program.Split))
             .ToListAsync();
 
         return new PplWeightHistory(loggedSets.Where(s => PplSessionService.IsValidWeight(s.Weight))
@@ -45,6 +45,7 @@ internal sealed class PplWeightHistory(IReadOnlyList<PplWeightHistory.LoggedSet>
         var latest = latestSets.FirstOrDefault(s => ExerciseHistoryService.BuildKey(s.Name) == key
             || (lift.HasValue && EstimatedStrengthProfile.MainLiftNameType(s.Name) == lift)
             || ExerciseNameMatcher.Score(s.Name, exerciseName) == 1);
-        return latest is null ? null : new PplWeightSuggestion(latest.Weight, latest.Reps, latest.OccurredOn);
+        return latest is null ? null : new PplWeightSuggestion(latest.Weight, latest.Reps, latest.OccurredOn,
+            latest.Split == TrainingSplit.FullBody ? PplProgram.FullBodyName : "PPL");
     }
 }

@@ -6,7 +6,7 @@
 @inject NavigationManager Nav
 @inject IJSRuntime JS
 
-<PageTitle>@(overview?.Program.Name ?? "PPL Program") — Jason's Garage Lab</PageTitle>
+<PageTitle>@(overview?.Program.Name ?? "Training Program") — Jason's Garage Lab</PageTitle>
 
 @if (loading)
 {
@@ -15,7 +15,7 @@
 else if (overview is null)
 {
     <div class="empty-state">
-        <h3>PPL program not found</h3>
+        <h3>Training program not found</h3>
         <button class="btn btn-outline mt-1" @onclick='() => Nav.NavigateTo("/cycles")'>Back to History</button>
     </div>
 }
@@ -78,7 +78,7 @@ else
         </div>
     </div>
 
-    <nav class="ppl-section-tabs mb-4" aria-label="PPL sessions">
+    <nav class="ppl-section-tabs mb-4" aria-label="Program sessions">
         <button class="ppl-section-tab @(view == SessionView.Upcoming ? "active" : "")" @onclick="() => view = SessionView.Upcoming">
             Upcoming
         </button>
@@ -119,7 +119,7 @@ else
                             <div>
                                 <div class="workout-name">
                                     @day.Name
-                                    <span class="badge @GetDayTypeBadge(day.DayType) ml-1">@day.DayType</span>
+                                    <span class="badge @GetDayTypeBadge(day.DayType) ml-1">@day.DayType.GetDisplayName()</span>
                                 </div>
                                 <div class="workout-meta">@GetDayStateLabel(day, isNext)</div>
                                 @if (day.State != PplDayState.Completed && template is not null)
@@ -173,7 +173,7 @@ else
                                 <div>
                                     <div class="workout-name">
                                         @template.Name
-                                        <span class="badge @GetDayTypeBadge(template.DayType) ml-1">@template.DayType</span>
+                                        <span class="badge @GetDayTypeBadge(template.DayType) ml-1">@template.DayType.GetDisplayName()</span>
                                     </div>
                                     <div class="workout-meta">Day @template.OrderInWeek · Planned</div>
                                     <ul class="ppl-exercise-preview">
@@ -318,7 +318,7 @@ else
 
     private async Task EndProgram()
     {
-        if (!await JS.InvokeAsync<bool>("confirm", "End this PPL program? Logged sessions stay in your history; unstarted sessions are removed."))
+        if (!await JS.InvokeAsync<bool>("confirm", "End this program? Logged sessions stay in your history. Unstarted sessions are removed."))
             return;
         await ChangeStatus(PplService.EndProgramAsync);
     }
@@ -353,7 +353,7 @@ else
 
     private async Task DeleteProgram()
     {
-        if (!await JS.InvokeAsync<bool>("confirm", "Delete this PPL program and all of its sessions? This cannot be undone."))
+        if (!await JS.InvokeAsync<bool>("confirm", "Delete this program and all of its sessions? This cannot be undone."))
             return;
 
         busy = true;
@@ -396,7 +396,7 @@ else
                         }
                     </div>
                 </div>
-                <span class="badge @GetDayTypeBadge(s.DayTemplate.DayType)">@s.DayTemplate.DayType</span>
+                <span class="badge @GetDayTypeBadge(s.DayTemplate.DayType)">@s.DayTemplate.DayType.GetDisplayName()</span>
             </div>
             <div class="history-session-stats">
                 <div class="history-stat">

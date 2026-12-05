@@ -15,7 +15,7 @@
 
 <div class="page-header">
     <h1>Workouts</h1>
-    <p class="page-subtitle">All training cycles</p>
+    <p class="page-subtitle">Training cycles and programs</p>
 </div>
 
 <section class="history-steps-card mb-4">
@@ -189,18 +189,13 @@ else
     <button class="fab" @onclick="ShowCreateForm" title="New Cycle" aria-label="New Cycle">+</button>
 }
 
-@* ── PPL Programs ────────────────────────────────────────────────────────────────────────── *@
 <div class="page-header" style="margin-top:var(--space-8)">
-    <h2 style="font-size:var(--text-lg);font-weight:600">Push-Pull-Legs Programs</h2>
+    <h2 style="font-size:var(--text-lg);font-weight:600">Training Programs</h2>
 </div>
 
 @if (pplPrograms.Count == 0)
 {
-    <div class="empty-state" style="padding:var(--space-8) 0">
-        <h3>No PPL Programs Yet</h3>
-        <p>Create a Push-Pull-Legs program to get started.</p>
-        <button class="btn btn-primary mt-2" @onclick='() => Nav.NavigateTo("/ppl/new")'>+ Create PPL Program</button>
-    </div>
+    <p class="text-muted">No training programs yet.</p>
 }
 else
 {
@@ -254,8 +249,12 @@ else
             </div>
         }
     </div>
-    <button class="btn btn-outline mt-3" @onclick='() => Nav.NavigateTo("/ppl/new")'>+ New PPL Program</button>
 }
+
+<div class="flex flex-wrap gap-2 mt-3">
+    <a class="btn btn-outline" href="/ppl/new">+ New PPL Program</a>
+    <a class="btn btn-outline" href="/full-body/new">+ New Full Body Program</a>
+</div>
 
 @code {
     private List<Cycle> cycles = [];
@@ -334,7 +333,7 @@ else
 
     private async Task EndPplProgram(int id)
     {
-        if (!await JS.InvokeAsync<bool>("confirm", "End this PPL program? Logged sessions stay in your history; unstarted sessions are removed."))
+        if (!await JS.InvokeAsync<bool>("confirm", "End this program? Logged sessions stay in your history. Unstarted sessions are removed."))
             return;
 
         await PplService.EndProgramAsync(id);
@@ -343,7 +342,7 @@ else
 
     private async Task DeletePplProgram(int id)
     {
-        if (!await JS.InvokeAsync<bool>("confirm", "Delete this PPL program and all of its sessions? This cannot be undone."))
+        if (!await JS.InvokeAsync<bool>("confirm", "Delete this program and all of its sessions? This cannot be undone."))
             return;
 
         await PplService.DeleteProgramAsync(id);

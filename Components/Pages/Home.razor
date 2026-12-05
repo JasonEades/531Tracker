@@ -41,6 +41,10 @@ else if (currentCycle is null && activePplProgram is null)
                 <span class="program-choice-name">5-day split</span>
                 <span class="program-choice-hint">Push · Pull · Legs · Upper · Lower</span>
             </button>
+            <button class="program-choice-btn" @onclick='() => Nav.NavigateTo("/full-body/new")'>
+                <span class="program-choice-icon">Full Body</span>
+                <span class="program-choice-hint">2–6 days per week</span>
+            </button>
         </div>
     </div>
 
@@ -175,7 +179,7 @@ else
                         {
                             <li>
                                 <button class="today-day" disabled="@openingWorkout" @onclick="() => OpenPplDay(day)">
-                                    <span><span class="badge @GetDayTypeBadge(day.DayType)">@day.DayType</span> @day.Name</span>
+                                    <span><span class="badge @GetDayTypeBadge(day.DayType)">@day.DayType.GetDisplayName()</span> @day.Name</span>
                                     <span class="today-meta">@GetPplDayStateLabel(day, day.DayTemplateId == pplWeekPlan.SuggestedDayTemplateId)</span>
                                 </button>
                             </li>

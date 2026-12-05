@@ -5,6 +5,9 @@ namespace FiveThreeOneTracker.Models;
 public class PplProgram
 {
     public const int UpperLowerDaysPerWeek = 5;
+    public const int FullBodyMinDays = 2;
+    public const int FullBodyMaxDays = 6;
+    public const string FullBodyName = "Full Body";
 
     public int Id { get; set; }
 
@@ -19,10 +22,11 @@ public class PplProgram
 
     /// <summary>Number of planned workouts in each rotation.</summary>
     public int DaysPerWeek { get; set; } = 3;
+    public TrainingSplit Split { get; set; } = TrainingSplit.Ppl;
 
-    public bool IsUpperLower => DaysPerWeek == UpperLowerDaysPerWeek;
-    public string SplitAbbreviation => IsUpperLower ? "PPL UL" : "PPL";
-    public string SplitName => IsUpperLower ? "Push/Pull/Legs/Upper/Lower" : "Push/Pull/Legs";
+    public bool IsUpperLower => Split == TrainingSplit.Ppl && DaysPerWeek == UpperLowerDaysPerWeek;
+    public string SplitAbbreviation => Split == TrainingSplit.FullBody ? FullBodyName : IsUpperLower ? "PPL UL" : "PPL";
+    public string SplitName => Split == TrainingSplit.FullBody ? FullBodyName : IsUpperLower ? "Push/Pull/Legs/Upper/Lower" : "Push/Pull/Legs";
 
     public bool IsActive { get; set; }
 

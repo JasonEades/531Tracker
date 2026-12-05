@@ -114,7 +114,7 @@ public sealed class WorkoutExportService(
             .Include(s => s.Week)
             .Where(s => s.Id == sessionId && s.Program.UserId == userId)
             .SingleOrDefaultAsync(cancellationToken)
-            ?? throw new WorkoutExportException("The PPL session could not be found.");
+            ?? throw new WorkoutExportException("The workout session could not be found.");
 
         var sessionDate = session.OccurredOn.Date;
         var dailySteps = await GetDailyStepsAsync(userId, sessionDate, sessionDate.AddDays(1), cancellationToken);
@@ -135,7 +135,7 @@ public sealed class WorkoutExportService(
             .Include(w => w.Program)
             .Where(w => w.Id == pplWeekId && w.Program.UserId == userId)
             .SingleOrDefaultAsync(cancellationToken)
-            ?? throw new WorkoutExportException("The PPL training week could not be found.");
+            ?? throw new WorkoutExportException("The training week could not be found.");
 
         var weekStart = week.StartDate.Date;
         var dailySteps = await GetDailyStepsAsync(userId, weekStart, weekStart.AddDays(7), cancellationToken);
@@ -153,7 +153,7 @@ public sealed class WorkoutExportService(
         var userId = await userContext.GetUserIdAsync();
         var program = await db.PplPrograms.AsNoTracking()
             .SingleOrDefaultAsync(p => p.Id == programId && p.UserId == userId, cancellationToken)
-            ?? throw new WorkoutExportException("The PPL program could not be found.");
+            ?? throw new WorkoutExportException("The training program could not be found.");
         var weeks = await PplWeekQuery()
             .Where(w => w.PplProgramId == programId)
             .OrderBy(w => w.WeekNumber)
@@ -253,7 +253,7 @@ public sealed class WorkoutExportService(
             ContextLabel = "Plan",
             ContextValue = program.Name,
             WorkoutName = session.DayTemplate.Name,
-            WorkoutType = session.DayTemplate.DayType.ToString(),
+            WorkoutType = session.DayTemplate.DayType.GetDisplayName(),
             WorkoutDate = session.OccurredOn,
             Status = session.Status.ToString(),
             Notes = session.Notes,
