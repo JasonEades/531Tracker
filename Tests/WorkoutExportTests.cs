@@ -721,8 +721,10 @@ public sealed class WorkoutExportTests
         Assert.Equal(50, (await context.PplExerciseSlots.SingleAsync(s => s.Id == slot.Id)).CurrentWeight);
     }
 
-    [Fact]
-    public async Task PplSetWeightChangeCarriesForwardToLaterIncompleteSetsForOwnerOnly()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PplSetWeightChangeCarriesForwardToLaterIncompleteSetsForOwnerOnly(bool saveAsLoggedSet)
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
@@ -749,9 +751,21 @@ public sealed class WorkoutExportTests
         await sessionService.UpdateSetAsync(sets[2].Id, 95, exercise.RepsMax, true);
         context.ChangeTracker.Clear();
 
-        Assert.Empty(await otherSessionService.UpdateSetWeightAsync(sets[0].Id, 300));
-
-        var updated = await sessionService.UpdateSetWeightAsync(sets[0].Id, 110);
+        if (saveAsLoggedSet)
+        {
+            await otherSessionService.UpdateSetAsync(sets[0].Id, 300, 6, true, weightEdited: true);
+            Assert.NotEqual(300, (await context.PplSessionSets.AsNoTracking().SingleAsync(s => s.Id == sets[0].Id)).ActualWeight);
+            await sessionService.UpdateSetAsync(sets[0].Id, 110, 6, true, weightEdited: true);
+            var loggedSet = await context.PplSessionSets.AsNoTracking().SingleAsync(s => s.Id == sets[0].Id);
+            Assert.True(loggedSet.IsCompleted);
+            Assert.Equal(6, loggedSet.ActualReps);
+        }
+        else
+        {
+            Assert.Empty(await otherSessionService.UpdateSetWeightAsync(sets[0].Id, 300));
+            var updated = await sessionService.UpdateSetWeightAsync(sets[0].Id, 110);
+            Assert.DoesNotContain(sets[2].Id, updated);
+        }
         context.ChangeTracker.Clear();
 
         var weights = await context.PplSessionSets
@@ -763,8 +777,6 @@ public sealed class WorkoutExportTests
         Assert.Equal(110, weights[1]);
         Assert.Equal(95, weights[2]);
         Assert.All(weights.Skip(3), w => Assert.Equal(110, w));
-        Assert.DoesNotContain(sets[2].Id, updated);
-
         await sessionService.UpdateSetWeightAsync(sets[1].Id, 105);
         context.ChangeTracker.Clear();
         Assert.Equal(110, (await context.PplSessionSets.SingleAsync(s => s.Id == sets[0].Id)).ActualWeight);

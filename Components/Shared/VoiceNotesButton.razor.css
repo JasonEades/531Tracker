@@ -60,14 +60,9 @@
     50% { box-shadow: 0 0 0 10px rgba(229, 83, 75, 0); }
 }
 
-@media (min-width: 768px) {
-    .voice-notes-control {
-        bottom: max(1rem, env(safe-area-inset-bottom, 0px));
-    }
-}
-
 @media (min-width: 900px) {
     .voice-notes-control {
+        bottom: max(1rem, env(safe-area-inset-bottom, 0px));
         left: calc(220px + var(--space-5));
     }
 }

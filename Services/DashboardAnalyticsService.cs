@@ -6,7 +6,7 @@ namespace FiveThreeOneTracker.Services;
 
 public interface IDashboardAnalyticsService
 {
-    Task<DashboardAnalytics> GetDashboardAsync();
+    Task<DashboardAnalytics> GetDashboardAsync(bool includeDetails = true);
 }
 
 public sealed class DashboardAnalyticsService(
@@ -14,17 +14,17 @@ public sealed class DashboardAnalyticsService(
     ICurrentUserService userContext,
     IWeightCalculator weightCalculator) : IDashboardAnalyticsService
 {
-    public async Task<DashboardAnalytics> GetDashboardAsync()
+    public async Task<DashboardAnalytics> GetDashboardAsync(bool includeDetails = true)
     {
         var userId = await userContext.GetUserIdAsync();
         var today = DateTime.UtcNow.Date;
         var yearStart = new DateTime(today.Year, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         var weekStart = StartOfWeek(today);
         var historyStart = today.AddYears(-1);
-        var hasGoogleHealth = await db.GoogleHealthConnections.AsNoTracking()
+        var hasGoogleHealth = includeDetails && await db.GoogleHealthConnections.AsNoTracking()
             .AnyAsync(x => x.UserId == userId && x.Status == HealthConnectionStatus.Connected);
 
-        var currentCycle = await db.Cycles
+        var currentCycle = !includeDetails ? null : await db.Cycles
             .AsNoTracking()
             .Where(c => c.UserId == userId && !c.IsCompleted)
             .OrderByDescending(c => c.CycleNumber)
@@ -66,7 +66,7 @@ public sealed class DashboardAnalyticsService(
             })
             .ToListAsync();
 
-        var stepRecords = await db.DailyStepRecords.AsNoTracking()
+        var stepRecords = !includeDetails ? [] : await db.DailyStepRecords.AsNoTracking()
             .Where(x => x.UserId == userId && x.LocalDate >= historyStart)
             .Select(x => new DailyStepPoint { Date = x.LocalDate, Steps = x.StepCount })
             .ToListAsync();
@@ -166,6 +166,11 @@ public sealed class DashboardAnalyticsService(
             .Where(x => x.UserId == userId && x.Weight > 0)
             .Select(x => new ManualMaxRow(x.ExerciseName.Trim(), x.AchievedOn, x.Weight))
             .ToListAsync();
+        var thisWeek = BuildWeek(workouts, pplSessions, additional, weekStart);
+        var personalRecords = BuildPersonalRecords(workouts, pplSessions, additional, manualMaxes);
+        if (!includeDetails)
+            return new DashboardAnalytics { ThisWeek = thisWeek, PersonalRecords = personalRecords };
+
         var allSessions = workouts.Select(w => w.Date).Concat(pplSessions.Select(s => s.Date)).Concat(additional.Select(s => s.Date));
         var yearWorkouts = workouts.Where(w => InYear(w.Date, yearStart)).ToList();
         var yearPpl = pplSessions.Where(s => InYear(s.Date, yearStart)).ToList();
@@ -174,13 +179,13 @@ public sealed class DashboardAnalyticsService(
         return new DashboardAnalytics
         {
             Program = currentProgram,
-            ThisWeek = BuildWeek(workouts, pplSessions, additional, weekStart),
+            ThisWeek = thisWeek,
             YearToDate = BuildYear(yearStart.Year, yearWorkouts, yearPpl, yearAdditional),
             MonthlyTraining = BuildMonthly(yearStart.Year, yearWorkouts, yearPpl, yearAdditional),
             StrengthProgress = BuildStrengthProgress(workouts, pplSessions, manualMaxes, today, currentCycle?.Id),
             CompoundProgress = await BuildCompoundProgressAsync(userId, manualMaxes),
             RecentRecords = BuildRecords(workouts, pplSessions),
-            PersonalRecords = BuildPersonalRecords(workouts, pplSessions, additional, manualMaxes),
+            PersonalRecords = personalRecords,
             Steps = BuildSteps(stepRecords, today, weekStart, yearStart, hasGoogleHealth)
         };
     }

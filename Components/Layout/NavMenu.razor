@@ -1,6 +1,5 @@
 @using Microsoft.AspNetCore.Components.Routing
 @using Microsoft.AspNetCore.Components.Authorization
-@inject NavigationManager Nav
 
 <div class="nav-menu">
     <NavLink href="/" Match="NavLinkMatch.All" class="nav-item">
@@ -10,20 +9,23 @@
                 <path d="M9 21V12h6v9"/>
             </svg>
         </span>
-        <span class="nav-label">Dashboard</span>
+        <span class="nav-label">Today</span>
     </NavLink>
 
-    <NavLink href="/blog" Match="NavLinkMatch.Prefix" class="nav-item">
-        <span class="nav-icon-wrap">
-            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M4 4h16v16H4z"/>
-                <path d="M8 8h8M8 12h8M8 16h5"/>
-            </svg>
-        </span>
-        <span class="nav-label">Blog</span>
-    </NavLink>
+    @if (!Mobile)
+    {
+        <NavLink href="/blog" Match="NavLinkMatch.Prefix" class="nav-item">
+            <span class="nav-icon-wrap">
+                <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M4 4h16v16H4z"/>
+                    <path d="M8 8h8M8 12h8M8 16h5"/>
+                </svg>
+            </span>
+            <span class="nav-label">Blog</span>
+        </NavLink>
+    }
 
-    <NavLink href="/workout" Match="NavLinkMatch.Prefix" class="nav-item">
+    <TrainNavLink href="/workout" Match="NavLinkMatch.Prefix" class="nav-item">
         <span class="nav-icon-wrap">
             <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M6.5 6.5h-3a1 1 0 00-1 1v9a1 1 0 001 1h3"/>
@@ -33,18 +35,21 @@
                 <line x1="8.5" y1="12" x2="15.5" y2="12"/>
             </svg>
         </span>
-        <span class="nav-label">Workout</span>
-    </NavLink>
+        <span class="nav-label">Train</span>
+    </TrainNavLink>
 
-    <NavLink href="/protocol" Match="NavLinkMatch.Prefix" class="nav-item">
-        <span class="nav-icon-wrap">
-            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M4 4h16v16H4z"/>
-                <path d="M8 8h8M8 12h8M8 16h5"/>
-            </svg>
-        </span>
-        <span class="nav-label">Protocol</span>
-    </NavLink>
+    @if (!Mobile)
+    {
+        <NavLink href="/protocol" Match="NavLinkMatch.Prefix" class="nav-item">
+            <span class="nav-icon-wrap">
+                <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M4 4h16v16H4z"/>
+                    <path d="M8 8h8M8 12h8M8 16h5"/>
+                </svg>
+            </span>
+            <span class="nav-label">Protocol</span>
+        </NavLink>
+    }
 
     <NavLink href="/cycles" Match="NavLinkMatch.Prefix" class="nav-item">
         <span class="nav-icon-wrap">
@@ -73,7 +78,28 @@
     </NavLink>
 
 
-    <NavLink href="/body" Match="NavLinkMatch.Prefix" class="nav-item">
+    @if (Mobile)
+    {
+        <NavLink href="/more" Match="NavLinkMatch.All" class="nav-item">
+            <span class="nav-icon-wrap">
+                <svg class="nav-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/>
+                </svg>
+            </span>
+            <span class="nav-label">More</span>
+        </NavLink>
+    }
+    else
+    {
+        <NavLink href="/progress" Match="NavLinkMatch.Prefix" class="nav-item">
+            <span class="nav-icon-wrap">
+                <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M3 3v18h18M6 15l5-5 4 3 5-6"/>
+                </svg>
+            </span>
+            <span class="nav-label">Progress</span>
+        </NavLink>
+        <NavLink href="/body" Match="NavLinkMatch.Prefix" class="nav-item">
         <span class="nav-icon-wrap">
             <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <circle cx="12" cy="4.5" r="2.5"/>
@@ -121,4 +147,9 @@
             <span class="nav-label">Users</span>
         </NavLink>
     </AuthorizeView>
+    }
 </div>
+
+@code {
+    [Parameter] public bool Mobile { get; set; }
+}

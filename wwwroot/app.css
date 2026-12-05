@@ -333,24 +333,17 @@ input, select, textarea, button { font-family: inherit; }
     z-index: var(--z-nav);
     display: flex;
     align-items: stretch;
-    overflow-x: auto;
-    overflow-y: hidden;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-}
-
-.bottom-tab-bar::-webkit-scrollbar {
-    display: none;
 }
 
 .bottom-tab-bar .nav-menu {
-    width: max-content;
-    min-width: 100%;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
 }
 
 .bottom-tab-bar .nav-item {
-    flex: 0 0 auto;
-    min-width: 68px;
+    min-width: 0;
+    padding-inline: 0;
 }
 
 .nav-menu {
@@ -413,11 +406,27 @@ input, select, textarea, button { font-family: inherit; }
 .nav-item.active .nav-icon { transform: scale(1.1); }
 
 .nav-label {
-    font-size: 10px;
+    font-size: 0.75rem;
     font-weight: 600;
     line-height: 1;
     letter-spacing: 0.01em;
 }
+
+.workout-controls-panel {
+    border-top: 1px solid var(--color-border);
+    margin: var(--space-3) 0;
+}
+
+.workout-controls-panel > summary {
+    align-content: center;
+    min-height: 44px;
+    color: var(--color-text-2);
+    cursor: pointer;
+}
+
+.workout-controls-panel .workout-actions { margin-bottom: var(--space-3); }
+.workout-plan-toggle { margin-bottom: var(--space-4); min-height: 44px; }
+.workout-finish-action { margin-top: var(--space-3); }
 
 /* Sidebar vertical nav overrides */
 .sidebar .nav-menu {

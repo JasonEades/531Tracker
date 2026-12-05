@@ -38,32 +38,6 @@ else
                     <span class="badge @GetDayTypeBadge(session.DayTemplate.DayType) ml-1">@session.DayTemplate.DayType</span>
                 </div>
             </div>
-            <div class="workout-actions">
-                <ExportButtons Scope="WorkoutExportScope.PplSession" Id="SessionId" Label="workout" OnError="m => exportError = m" />
-                @if (session.Status == WorkoutStatus.NotStarted)
-                {
-                    <button class="btn btn-primary" @onclick="StartSession">▶ Start</button>
-                }
-                @if (session.Status != WorkoutStatus.Completed)
-                {
-                    @if (confirmSkip)
-                    {
-                        <span class="skip-confirm">Skip and clear anything logged?
-                            <button class="btn btn-danger btn-sm" @onclick="SkipSession">Skip</button>
-                            <button class="btn btn-ghost btn-sm" @onclick="() => confirmSkip = false">Cancel</button>
-                        </span>
-                    }
-                    else
-                    {
-                        <button class="btn btn-outline btn-sm" title="Close this workout without training (e.g. injury) — no sets logged, no weight increase"
-                                @onclick="() => confirmSkip = true">⏭ Skip</button>
-                    }
-                }
-                @if (session.Status == WorkoutStatus.Completed)
-                {
-                    <button class="btn btn-outline btn-sm" @onclick="ReopenSession">↩ Reopen</button>
-                }
-            </div>
         </div>
         @if (!string.IsNullOrWhiteSpace(exportError))
         {
@@ -71,361 +45,331 @@ else
         }
     </div>
 
-    <div class="session-date-row">
-        <label for="ppl-session-date">Session date</label>
-        <input id="ppl-session-date" class="form-control form-control-sm" type="date" @bind="sessionDate" />
-        <button class="btn btn-outline btn-sm" @onclick="SaveSessionDate" disabled="@savingSessionDate">
-            @(savingSessionDate ? "Saving…" : "Save Date")
-        </button>
-    </div>
-
-    <div class="session-date-row">
-        <label for="ppl-session-rest">Rest timer</label>
-        <input id="ppl-session-rest" class="form-control form-control-sm" type="number" min="0" max="600" step="5"
-               value="@restSeconds" @onchange="SaveRestSeconds" />
-        <span class="text-muted">seconds</span>
-        @if (restRemaining > 0)
-        {
-            <span class="badge badge-warning">@FormatRest(restRemaining)</span>
-            <button class="btn btn-outline btn-sm" @onclick="StopRestTimer">Stop</button>
-        }
-    </div>
-
-    <RestTimerOverlay RemainingSeconds="restRemaining" OnStop="StopRestTimer" />
-
-    <div class="workout-notes-section">
-        <div class="section-heading-row">
-            <div>
-                <h2 class="section-heading">Workout Notes</h2>
-                <p class="section-subtitle">Use Voice Notes from anywhere on this page; dictated phrases save automatically.</p>
-            </div>
-            <button class="btn btn-sm btn-primary" @onclick="SaveSessionNotes" disabled="@savingSessionNotes">
-                @(savingSessionNotes ? "Saving…" : "Save Notes")
-            </button>
-        </div>
-        <textarea class="form-control workout-notes-input" rows="5" @bind="session.Notes"
-                  placeholder="How did this workout feel? Record form cues, pain, energy, recovery, or changes."></textarea>
-    </div>
-
-    @if (session.Status != WorkoutStatus.Completed)
-    {
-        <VoiceNotesButton OnTranscript="AppendVoiceNotes" Disabled="@savingVoiceNotes" />
-    }
-
     @* ── Progress bar ────────────────────────────────────────── *@
     <div class="sets-progress mb-3">
         <div class="flex items-center justify-between mb-1">
             <span class="sets-progress-label">Sets Completed</span>
-            <span class="sets-progress-label">@SetsDone / @SetsTotal</span>
+            <span class="sets-progress-label" aria-live="polite">@SetsDone / @SetsTotal</span>
         </div>
         <div class="progress-bar-wrapper">
             <div class="progress-bar-fill" style="width:@SetsPct%"></div>
         </div>
     </div>
 
-    @* ── Exercise cards ──────────────────────────────────────── *@
-    @if (setError is not null)
+    <RestTimerOverlay RemainingSeconds="restRemaining" OnStop="StopRestTimer" />
+
+    @if (session.Status != WorkoutStatus.Completed && !showWorkoutPlan &&
+         NextSessionSet is { } next)
     {
-        <div class="alert alert-danger">@setError</div>
+        @RenderSessionSet(next.Exercise, next.Set, true)
     }
-    @foreach (var exercise in session.Exercises.OrderBy(e => e.OrderInSession))
-    {
-        var isOneOffSwap = exercise.IsOneOffSwap;
-        var e1Rm = exercise.EffectiveIsBodyweight ? null : Progression.CalculateE1Rm(exercise);
-        var canSwap = session.Status != WorkoutStatus.Completed && !exercise.IsAddedToSession && !exercise.Sets.Any(s => s.IsCompleted);
-        var exerciseBar = BarFor(exercise);
 
-        <div class="ppl-exercise-section">
-            <div class="ppl-exercise-header">
-                <div>
-                    <div class="ppl-exercise-name">@exercise.ExerciseName</div>
-                    <div class="ppl-exercise-meta">
-                        @if (exercise.TargetSets > 0)
-                        {
-                            <span class="badge badge-muted">@exercise.TargetSets×@exercise.RepsMin–@exercise.RepsMax</span>
-                        }
-                        @if (exercise.EffectiveMuscleGroup is MuscleGroup muscleGroup)
-                        {
-                            <span class="badge @GetMuscleGroupBadge(muscleGroup)">@muscleGroup</span>
-                        }
-                        @if (exercise.IsAddedToSession)
-                        {
-                            <span class="badge badge-muted" title="Added to this session only; your plan is unchanged">＋ Added this workout</span>
-                        }
-                        @if (isOneOffSwap)
-                        {
-                            <span class="badge badge-muted" title="Plan exercise: @exercise.ExerciseSlot!.ExerciseName">⇄ Swapped for this workout</span>
-                        }
-                         @if (!exercise.SuggestedWeight.HasValue && !exercise.EffectiveIsBodyweight)
-                         {
-                             <span class="badge badge-warning">⚠ Starting weight not set</span>
-                         }
-                        @if (e1Rm is > 0)
-                        {
-                            <span class="badge badge-muted">e1RM @DisplayWeight(e1Rm) lbs</span>
-                        }
-                    </div>
-                </div>
-                @if (canSwap && swapExerciseId != exercise.Id)
-                {
-                    <button class="btn btn-outline btn-sm" @onclick="() => OpenSwap(exercise.Id)">⇄ Swap</button>
-                }
-                @if (exercise.IsAddedToSession && session.Status != WorkoutStatus.Completed)
-                {
-                    @if (confirmRemoveExerciseId == exercise.Id)
-                    {
-                        <div class="ppl-swap-actions">
-                            <button class="btn btn-danger btn-sm" @onclick="() => RemoveAddedExercise(exercise)">Remove @exercise.ExerciseName</button>
-                            <button class="btn btn-ghost btn-sm" @onclick="() => confirmRemoveExerciseId = null">Keep</button>
-                        </div>
-                    }
-                    else
-                    {
-                        <button class="btn btn-ghost btn-sm" title="Remove from this workout" @onclick="() => confirmRemoveExerciseId = exercise.Id">✕ Remove</button>
-                    }
-                }
-            </div>
-
-            @if (swapExerciseId == exercise.Id)
+    <details class="workout-controls-panel">
+        <summary>Workout options</summary>
+        <div class="workout-actions">
+            <ExportButtons Scope="WorkoutExportScope.PplSession" Id="SessionId" Label="workout" OnError="m => exportError = m" />
+            @if (session.Status == WorkoutStatus.NotStarted)
             {
-                <div class="ppl-swap-panel">
-                    @if (swapOptions.Count == 0 && accessoryOptions.Count == 0)
-                    {
-                        <p class="text-muted">No other @exercise.EffectiveMuscleGroup exercises or accessories available. Add a custom exercise in the exercise library or an accessory on the Accessories page.</p>
-                    }
-                    else
-                    {
-                        <label for="swap-@exercise.Id">Replace @exercise.ExerciseName with</label>
-                        <select id="swap-@exercise.Id" class="form-control form-control-sm" @bind="swapSelection">
-                            @if (swapOptions.Count > 0)
-                            {
-                                <optgroup label="@($"{exercise.EffectiveMuscleGroup} exercises")">
-                                    @foreach (var option in swapOptions)
-                                    {
-                                        <option value="d:@option.Id">@option.Name@(string.IsNullOrWhiteSpace(option.Equipment) ? "" : $" — {option.Equipment}")</option>
-                                    }
-                                </optgroup>
-                            }
-                            @if (accessoryOptions.Count > 0)
-                            {
-                                <optgroup label="Your accessories (last weight)">
-                                    @foreach (var option in accessoryOptions)
-                                    {
-                                        <option value="a:@option.AccessoryId">@FormatAccessoryOption(option)</option>
-                                    }
-                                </optgroup>
-                            }
-                        </select>
-                        <div class="ppl-swap-actions">
-                            <button class="btn btn-primary btn-sm" disabled="@swapping" @onclick="() => ConfirmSwap(PplSwapScope.ThisWorkout)">This workout only</button>
-                            <button class="btn btn-outline btn-sm" disabled="@swapping" @onclick="() => ConfirmSwap(PplSwapScope.FutureWorkouts)">All future workouts</button>
-                        </div>
-                    }
-                    @if (swapError is not null)
-                    {
-                        <p class="text-danger">@swapError</p>
-                    }
-                    <button class="btn btn-ghost btn-sm" @onclick="CloseSwap">Cancel</button>
-                </div>
-            }
-
-            @if (!exercise.EffectiveIsBodyweight)
-            {
-                <div class="ppl-bar-row">
-                    @if (barPickerExerciseId == exercise.Id)
-                    {
-                        <select id="bar-@exercise.Id" class="form-control form-control-sm" aria-label="Bar for @exercise.ExerciseName" value="@(exercise.BarId ?? 0)"
-                                @onchange="e => OnExerciseBarSelected(exercise, e)">
-                            <option value="0">Default — @(defaultBar?.Name ?? "Bar") (@FormatPlate(defaultBar?.Weight ?? 45) lbs)</option>
-                            @foreach (var bar in bars.Where(b => !b.IsDefault))
-                            {
-                                <option value="@bar.Id">@bar.Name (@FormatPlate(bar.Weight) lbs)</option>
-                            }
-                        </select>
-                        <button class="btn btn-ghost btn-sm" @onclick="() => barPickerExerciseId = null">Done</button>
-                    }
-                    else
-                    {
-                        <span class="ppl-bar-label">Bar: <strong>@exerciseBar.Name</strong> (@FormatPlate(exerciseBar.Weight) lbs)</span>
-                        @if (session.Status != WorkoutStatus.Completed)
-                        {
-                            <button class="btn btn-ghost btn-sm" @onclick="() => barPickerExerciseId = exercise.Id">Change bar</button>
-                        }
-                    }
-                </div>
-            }
-
-            @foreach (var set in exercise.Sets.OrderBy(s => s.SetNumber))
-            {
-                <div class="set-card @(set.IsCompleted ? "completed-set" : "")">
-                    <div class="set-num">@set.SetNumber</div>
-                    <div class="set-info">
-                        @if (set.IsExtraVolume)
-                        {
-                            <div class="set-reps-label">Extra set</div>
-                        }
-                        <div class="set-weight-label">
-                    @DisplayWeight(set.ActualWeight ?? exercise.SuggestedWeight) <span class="set-unit">lbs</span>
-                        </div>
-                        <div class="set-reps-label">× @set.TargetReps reps target</div>
-                    </div>
-                    <div class="set-inputs">
-                        @if (!exercise.EffectiveIsBodyweight)
-                        {
-                            <input class="set-input" type="number" inputmode="numeric"
-                                   value="@DisplayWeight(set.ActualWeight ?? exercise.SuggestedWeight)"
-                                   @onchange="e => OnWeightChanged(set, exercise, e)" step="2.5" min="0" max="@PplSessionService.MaxWeight"
-                                   disabled="@(session.Status == WorkoutStatus.Completed)" />
-                        }
-                        <input class="set-input" type="number" inputmode="numeric"
-                               value="@(set.ActualReps ?? set.TargetReps)"
-                               @onchange="e => OnRepsChanged(set, e)" min="0" max="@PplSessionService.MaxReps"
-                               disabled="@(session.Status == WorkoutStatus.Completed)" />
-                    </div>
-                    <button class="check-btn @(set.IsCompleted ? "checked" : "")"
-                            @onclick="() => ToggleSet(set, exercise)"
-                            disabled="@(session.Status == WorkoutStatus.Completed)">
-                        @(set.IsCompleted ? "✓" : "")
-                    </button>
-                    @if (session.Status != WorkoutStatus.Completed && exercise.Sets.Count > 1)
-                    {
-                        <button class="set-remove-btn" title="Remove set @set.SetNumber" aria-label="Remove set @set.SetNumber"
-                                @onclick="() => RemoveSet(set)">✕</button>
-                    }
-                    <div class="set-history">
-                        @{
-                            var currentSetWeight = exercise.EffectiveIsBodyweight ? null : set.ActualWeight ?? exercise.SuggestedWeight;
-                            var sameWeight = FindSameWeightPrevious(exercise, set.SetNumber, currentSetWeight);
-                            var last = previousSets.TryGetValue(exercise.Id, out var lastSets) && lastSets.TryGetValue(set.SetNumber, out var lastSet) ? lastSet : null;
-                            // Same-weight result from the latest session already says everything the "Last" line would.
-                            var sameIsLatest = sameWeight is not null && last is not null && last.Source is null && last.OccurredOn == sameWeight.OccurredOn;
-                        }
-                        @if (sameWeight is not null)
-                        {
-                            <div class="set-last-label set-same-weight-label" title="@($"{sameWeight.OccurredOn:MMM d}")">
-                                You got <strong>@sameWeight.Reps</strong> reps on this set last time@(sameWeight.Weight is null ? "" : $" at {DisplayWeight(sameWeight.Weight)} lbs")@(sameIsLatest ? "" : $" ({sameWeight.OccurredOn:MMM d})")
-                            </div>
-                        }
-                        @if (last is not null && !sameIsLatest)
-                        {
-                            <div class="set-last-label" title="@($"Last session: {last.OccurredOn:MMM d}{(last.Source is null ? "" : $" ({last.Source})")}")">
-                                Last@(last.Source is null ? "" : $" ({last.Source})"): <strong>@last.Reps</strong> reps@(exercise.EffectiveIsBodyweight || last.Weight is null ? "" : $" @ {DisplayWeight(last.Weight)} lbs")
-                            </div>
-                        }
-                        @if (!exercise.EffectiveIsBodyweight &&
-                             (set.ActualWeight ?? exercise.SuggestedWeight) is double setWeight &&
-                             plateMap.TryGetValue((setWeight, exerciseBar.Weight), out var plates) &&
-                             plates.Count > 0)
-                        {
-                            <div class="plate-chips-inline">
-                                @foreach (var p in plates)
-                                {
-                                    @for (int i = 0; i < p.CountPerSide; i++)
-                                    {
-                                        <span class="plate-chip-sm @PlateTone.For(p.PlateWeight)">@FormatPlate(p.PlateWeight)</span>
-                                    }
-                                }
-                            </div>
-                        }
-                    </div>
-                </div>
-            }
-            @{
-                var canProgress = !exercise.EffectiveIsBodyweight && exercise.ExerciseSlot is not null && !exercise.IsOneOffSwap;
-                var hitAll = canProgress ? PplSessionService.FinalSetHitAllReps(exercise.Sets) : null;
-                var prevFinal = previousProgressionSets.GetValueOrDefault(exercise.Id);
-                var bumped = canProgress && hitAll is null && prevFinal?.Weight is double pw
-                    && exercise.SuggestedWeight is double sw && sw > pw
-                    && Math.Abs(sw - Math.Min(pw + PplSessionService.ProgressionStep, PplSessionService.MaxWeight)) < 0.01;
-            }
-            @if (hitAll?.ActualWeight is double workWeight && workWeight < PplSessionService.MaxWeight)
-            {
-                <div class="ppl-progress-hint">💪 You hit every rep on your final working set. Next session suggestion is <strong>@DisplayWeight(Math.Min(workWeight + PplSessionService.ProgressionStep, PplSessionService.MaxWeight)) lbs</strong>.</div>
-            }
-            else if (bumped)
-            {
-                <div class="ppl-progress-hint">⬆ +@DisplayWeight(exercise.SuggestedWeight - prevFinal!.Weight) lbs today. On @prevFinal.OccurredOn.ToString("MMM d"), you hit every rep on your final working set at <strong>@prevFinal.Reps × @DisplayWeight(prevFinal.Weight) lbs</strong>.</div>
+                <button class="btn btn-primary" @onclick="StartSession">▶ Start</button>
             }
             @if (session.Status != WorkoutStatus.Completed)
             {
-                <button class="btn btn-ghost btn-sm" @onclick="() => AddSet(exercise)">+ Add extra set</button>
+                @if (confirmSkip)
+                {
+                    <span class="skip-confirm">Skip and clear anything logged?
+                        <button class="btn btn-danger btn-sm" @onclick="SkipSession">Skip</button>
+                        <button class="btn btn-ghost btn-sm" @onclick="() => confirmSkip = false">Cancel</button>
+                    </span>
+                }
+                else
+                {
+                    <button class="btn btn-outline btn-sm" title="Close this workout without training (e.g. injury) — no sets logged, no weight increase"
+                            @onclick="() => confirmSkip = true">⏭ Skip</button>
+                }
             }
-
+            @if (session.Status == WorkoutStatus.Completed)
+            {
+                <button class="btn btn-outline btn-sm" @onclick="ReopenSession">↩ Reopen</button>
+            }
         </div>
+        <div class="session-date-row">
+            <label for="ppl-session-date">Session date</label>
+            <input id="ppl-session-date" class="form-control form-control-sm" type="date" @bind="sessionDate" />
+            <button class="btn btn-outline btn-sm" @onclick="SaveSessionDate" disabled="@savingSessionDate">
+                @(savingSessionDate ? "Saving…" : "Save Date")
+            </button>
+        </div>
+
+        <div class="session-date-row">
+            <label for="ppl-session-rest">Rest timer</label>
+            <input id="ppl-session-rest" class="form-control form-control-sm" type="number" min="0" max="600" step="5"
+                   value="@restSeconds" @onchange="SaveRestSeconds" />
+            <span class="text-muted">seconds</span>
+        </div>
+
+        <div class="workout-notes-section">
+            <div class="section-heading-row">
+                <div>
+                    <h2 class="section-heading">Workout Notes</h2>
+                    <p class="section-subtitle">Use Voice Notes from anywhere on this page; dictated phrases save automatically.</p>
+                </div>
+                <button class="btn btn-sm btn-primary" @onclick="SaveSessionNotes" disabled="@savingSessionNotes">
+                    @(savingSessionNotes ? "Saving…" : "Save Notes")
+                </button>
+            </div>
+            <textarea class="form-control workout-notes-input" rows="5" @bind="session.Notes"
+                      placeholder="How did this workout feel? Record form cues, pain, energy, recovery, or changes."></textarea>
+        </div>
+    </details>
+    @if (session.Status != WorkoutStatus.Completed)
+    {
+        <VoiceNotesButton OnTranscript="AppendVoiceNotes" Disabled="@savingVoiceNotes" />
     }
 
     @if (session.Status != WorkoutStatus.Completed)
     {
-        <div class="ppl-exercise-section ppl-add-exercise">
-            @if (!addingExercise)
-            {
-                <button class="btn btn-outline btn-sm" @onclick="OpenAddExercise">＋ Add exercise to this workout</button>
-            }
-            else
-            {
-                <div class="ppl-swap-panel">
-                    <label for="add-exercise-select">Add to this workout only (your plan is unchanged)</label>
-                    @if (addOptions.Exercises.Count == 0 && addOptions.Accessories.Count == 0)
-                    {
-                        <p class="text-muted">Nothing left to add. Create a custom exercise in the exercise library first.</p>
-                    }
-                    else
-                    {
-                        <select id="add-exercise-select" class="form-control form-control-sm" @bind="addSelection">
-                            @foreach (var group in addOptions.Exercises.GroupBy(d => d.PrimaryMuscle))
+        <button class="btn btn-outline workout-plan-toggle" aria-expanded="@showWorkoutPlan"
+                @onclick="() => showWorkoutPlan = !showWorkoutPlan">
+            @(showWorkoutPlan ? "Back to current set" : "View full workout")
+        </button>
+    }
+
+    @if (session.Status == WorkoutStatus.Completed || showWorkoutPlan)
+    {
+        @* ── Exercise cards ──────────────────────────────────────── *@
+        @if (setError is not null)
+        {
+            <div class="alert alert-danger">@setError</div>
+        }
+        @foreach (var exercise in session.Exercises.OrderBy(e => e.OrderInSession))
+        {
+            var isOneOffSwap = exercise.IsOneOffSwap;
+            var e1Rm = exercise.EffectiveIsBodyweight ? null : Progression.CalculateE1Rm(exercise);
+            var canSwap = session.Status != WorkoutStatus.Completed && !exercise.IsAddedToSession && !exercise.Sets.Any(s => s.IsCompleted);
+            var exerciseBar = BarFor(exercise);
+
+            <div class="ppl-exercise-section">
+                <div class="ppl-exercise-header">
+                    <div>
+                        <div class="ppl-exercise-name">@exercise.ExerciseName</div>
+                        <div class="ppl-exercise-meta">
+                            @if (exercise.TargetSets > 0)
                             {
-                                <optgroup label="@group.Key">
-                                    @foreach (var option in group)
-                                    {
-                                        <option value="d:@option.Id">@option.Name@(string.IsNullOrWhiteSpace(option.Equipment) ? "" : $" — {option.Equipment}")</option>
-                                    }
-                                </optgroup>
+                                <span class="badge badge-muted">@exercise.TargetSets×@exercise.RepsMin–@exercise.RepsMax</span>
                             }
-                            @if (addOptions.Accessories.Count > 0)
+                            @if (exercise.EffectiveMuscleGroup is MuscleGroup muscleGroup)
                             {
-                                <optgroup label="Your accessories (last weight)">
-                                    @foreach (var option in addOptions.Accessories)
-                                    {
-                                        <option value="a:@option.AccessoryId">@FormatAccessoryOption(option)</option>
-                                    }
-                                </optgroup>
+                                <span class="badge @GetMuscleGroupBadge(muscleGroup)">@muscleGroup</span>
                             }
-                        </select>
-                        <div class="form-row">
-                            <div class="form-group">
-                                <label class="form-label" for="add-exercise-sets">Sets</label>
-                                <input id="add-exercise-sets" class="form-control form-control-sm" type="number" min="1" max="10" @bind="addSets" />
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label" for="add-exercise-reps-min">Reps min</label>
-                                <input id="add-exercise-reps-min" class="form-control form-control-sm" type="number" min="1" max="@PplSessionService.MaxReps" @bind="addRepsMin" />
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label" for="add-exercise-reps-max">Reps max</label>
-                                <input id="add-exercise-reps-max" class="form-control form-control-sm" type="number" min="1" max="@PplSessionService.MaxReps" @bind="addRepsMax" />
-                            </div>
+                            @if (exercise.IsAddedToSession)
+                            {
+                                <span class="badge badge-muted" title="Added to this session only; your plan is unchanged">＋ Added this workout</span>
+                            }
+                            @if (isOneOffSwap)
+                            {
+                                <span class="badge badge-muted" title="Plan exercise: @exercise.ExerciseSlot!.ExerciseName">⇄ Swapped for this workout</span>
+                            }
+                             @if (!exercise.SuggestedWeight.HasValue && !exercise.EffectiveIsBodyweight)
+                             {
+                                 <span class="badge badge-warning">⚠ Starting weight not set</span>
+                             }
+                            @if (e1Rm is > 0)
+                            {
+                                <span class="badge badge-muted">e1RM @DisplayWeight(e1Rm) lbs</span>
+                            }
                         </div>
-                        <div class="ppl-swap-actions">
-                            <button class="btn btn-primary btn-sm" disabled="@savingAddedExercise" @onclick="ConfirmAddExercise">
-                                @(savingAddedExercise ? "Adding…" : "Add exercise")
-                            </button>
-                        </div>
-                    }
-                    @if (addError is not null)
+                    </div>
+                    @if (canSwap && swapExerciseId != exercise.Id)
                     {
-                        <p class="text-danger">@addError</p>
+                        <button class="btn btn-outline btn-sm" @onclick="() => OpenSwap(exercise.Id)">⇄ Swap</button>
                     }
-                    <button class="btn btn-ghost btn-sm" @onclick="CloseAddExercise">Cancel</button>
+                    @if (exercise.IsAddedToSession && session.Status != WorkoutStatus.Completed)
+                    {
+                        @if (confirmRemoveExerciseId == exercise.Id)
+                        {
+                            <div class="ppl-swap-actions">
+                                <button class="btn btn-danger btn-sm" @onclick="() => RemoveAddedExercise(exercise)">Remove @exercise.ExerciseName</button>
+                                <button class="btn btn-ghost btn-sm" @onclick="() => confirmRemoveExerciseId = null">Keep</button>
+                            </div>
+                        }
+                        else
+                        {
+                            <button class="btn btn-ghost btn-sm" title="Remove from this workout" @onclick="() => confirmRemoveExerciseId = exercise.Id">✕ Remove</button>
+                        }
+                    }
                 </div>
-            }
-        </div>
+
+                @if (swapExerciseId == exercise.Id)
+                {
+                    <div class="ppl-swap-panel">
+                        @if (swapOptions.Count == 0 && accessoryOptions.Count == 0)
+                        {
+                            <p class="text-muted">No other @exercise.EffectiveMuscleGroup exercises or accessories available. Add a custom exercise in the exercise library or an accessory on the Accessories page.</p>
+                        }
+                        else
+                        {
+                            <label for="swap-@exercise.Id">Replace @exercise.ExerciseName with</label>
+                            <select id="swap-@exercise.Id" class="form-control form-control-sm" @bind="swapSelection">
+                                @if (swapOptions.Count > 0)
+                                {
+                                    <optgroup label="@($"{exercise.EffectiveMuscleGroup} exercises")">
+                                        @foreach (var option in swapOptions)
+                                        {
+                                            <option value="d:@option.Id">@option.Name@(string.IsNullOrWhiteSpace(option.Equipment) ? "" : $" — {option.Equipment}")</option>
+                                        }
+                                    </optgroup>
+                                }
+                                @if (accessoryOptions.Count > 0)
+                                {
+                                    <optgroup label="Your accessories (last weight)">
+                                        @foreach (var option in accessoryOptions)
+                                        {
+                                            <option value="a:@option.AccessoryId">@FormatAccessoryOption(option)</option>
+                                        }
+                                    </optgroup>
+                                }
+                            </select>
+                            <div class="ppl-swap-actions">
+                                <button class="btn btn-primary btn-sm" disabled="@swapping" @onclick="() => ConfirmSwap(PplSwapScope.ThisWorkout)">This workout only</button>
+                                <button class="btn btn-outline btn-sm" disabled="@swapping" @onclick="() => ConfirmSwap(PplSwapScope.FutureWorkouts)">All future workouts</button>
+                            </div>
+                        }
+                        @if (swapError is not null)
+                        {
+                            <p class="text-danger">@swapError</p>
+                        }
+                        <button class="btn btn-ghost btn-sm" @onclick="CloseSwap">Cancel</button>
+                    </div>
+                }
+
+                @if (!exercise.EffectiveIsBodyweight)
+                {
+                    <div class="ppl-bar-row">
+                        @if (barPickerExerciseId == exercise.Id)
+                        {
+                            <select id="bar-@exercise.Id" class="form-control form-control-sm" aria-label="Bar for @exercise.ExerciseName" value="@(exercise.BarId ?? 0)"
+                                    @onchange="e => OnExerciseBarSelected(exercise, e)">
+                                <option value="0">Default — @(defaultBar?.Name ?? "Bar") (@FormatPlate(defaultBar?.Weight ?? 45) lbs)</option>
+                                @foreach (var bar in bars.Where(b => !b.IsDefault))
+                                {
+                                    <option value="@bar.Id">@bar.Name (@FormatPlate(bar.Weight) lbs)</option>
+                                }
+                            </select>
+                            <button class="btn btn-ghost btn-sm" @onclick="() => barPickerExerciseId = null">Done</button>
+                        }
+                        else
+                        {
+                            <span class="ppl-bar-label">Bar: <strong>@exerciseBar.Name</strong> (@FormatPlate(exerciseBar.Weight) lbs)</span>
+                            @if (session.Status != WorkoutStatus.Completed)
+                            {
+                                <button class="btn btn-ghost btn-sm" @onclick="() => barPickerExerciseId = exercise.Id">Change bar</button>
+                            }
+                        }
+                    </div>
+                }
+
+                @foreach (var set in exercise.Sets.OrderBy(s => s.SetNumber))
+                {
+                    @RenderSessionSet(exercise, set, false)
+                }
+                @{
+                    var canProgress = !exercise.EffectiveIsBodyweight && exercise.ExerciseSlot is not null && !exercise.IsOneOffSwap;
+                    var hitAll = canProgress ? PplSessionService.FinalSetHitAllReps(exercise.Sets) : null;
+                    var prevFinal = previousProgressionSets.GetValueOrDefault(exercise.Id);
+                    var bumped = canProgress && hitAll is null && prevFinal?.Weight is double pw
+                        && exercise.SuggestedWeight is double sw && sw > pw
+                        && Math.Abs(sw - Math.Min(pw + PplSessionService.ProgressionStep, PplSessionService.MaxWeight)) < 0.01;
+                }
+                @if (hitAll?.ActualWeight is double workWeight && workWeight < PplSessionService.MaxWeight)
+                {
+                    <div class="ppl-progress-hint">💪 You hit every rep on your final working set. Next session suggestion is <strong>@DisplayWeight(Math.Min(workWeight + PplSessionService.ProgressionStep, PplSessionService.MaxWeight)) lbs</strong>.</div>
+                }
+                else if (bumped)
+                {
+                    <div class="ppl-progress-hint">⬆ +@DisplayWeight(exercise.SuggestedWeight - prevFinal!.Weight) lbs today. On @prevFinal.OccurredOn.ToString("MMM d"), you hit every rep on your final working set at <strong>@prevFinal.Reps × @DisplayWeight(prevFinal.Weight) lbs</strong>.</div>
+                }
+                @if (session.Status != WorkoutStatus.Completed)
+                {
+                    <button class="btn btn-ghost btn-sm" @onclick="() => AddSet(exercise)">+ Add extra set</button>
+                }
+
+            </div>
+        }
+
+        @if (session.Status != WorkoutStatus.Completed)
+        {
+            <div class="ppl-exercise-section ppl-add-exercise">
+                @if (!addingExercise)
+                {
+                    <button class="btn btn-outline btn-sm" @onclick="OpenAddExercise">＋ Add exercise to this workout</button>
+                }
+                else
+                {
+                    <div class="ppl-swap-panel">
+                        <label for="add-exercise-select">Add to this workout only (your plan is unchanged)</label>
+                        @if (addOptions.Exercises.Count == 0 && addOptions.Accessories.Count == 0)
+                        {
+                            <p class="text-muted">Nothing left to add. Create a custom exercise in the exercise library first.</p>
+                        }
+                        else
+                        {
+                            <select id="add-exercise-select" class="form-control form-control-sm" @bind="addSelection">
+                                @foreach (var group in addOptions.Exercises.GroupBy(d => d.PrimaryMuscle))
+                                {
+                                    <optgroup label="@group.Key">
+                                        @foreach (var option in group)
+                                        {
+                                            <option value="d:@option.Id">@option.Name@(string.IsNullOrWhiteSpace(option.Equipment) ? "" : $" — {option.Equipment}")</option>
+                                        }
+                                    </optgroup>
+                                }
+                                @if (addOptions.Accessories.Count > 0)
+                                {
+                                    <optgroup label="Your accessories (last weight)">
+                                        @foreach (var option in addOptions.Accessories)
+                                        {
+                                            <option value="a:@option.AccessoryId">@FormatAccessoryOption(option)</option>
+                                        }
+                                    </optgroup>
+                                }
+                            </select>
+                            <div class="form-row">
+                                <div class="form-group">
+                                    <label class="form-label" for="add-exercise-sets">Sets</label>
+                                    <input id="add-exercise-sets" class="form-control form-control-sm" type="number" min="1" max="10" @bind="addSets" />
+                                </div>
+                                <div class="form-group">
+                                    <label class="form-label" for="add-exercise-reps-min">Reps min</label>
+                                    <input id="add-exercise-reps-min" class="form-control form-control-sm" type="number" min="1" max="@PplSessionService.MaxReps" @bind="addRepsMin" />
+                                </div>
+                                <div class="form-group">
+                                    <label class="form-label" for="add-exercise-reps-max">Reps max</label>
+                                    <input id="add-exercise-reps-max" class="form-control form-control-sm" type="number" min="1" max="@PplSessionService.MaxReps" @bind="addRepsMax" />
+                                </div>
+                            </div>
+                            <div class="ppl-swap-actions">
+                                <button class="btn btn-primary btn-sm" disabled="@savingAddedExercise" @onclick="ConfirmAddExercise">
+                                    @(savingAddedExercise ? "Adding…" : "Add exercise")
+                                </button>
+                            </div>
+                        }
+                        @if (addError is not null)
+                        {
+                            <p class="text-danger">@addError</p>
+                        }
+                        <button class="btn btn-ghost btn-sm" @onclick="CloseAddExercise">Cancel</button>
+                    </div>
+                }
+            </div>
+        }
+
     }
 
     @* ── Finish button ───────────────────────────────────────── *@
     @if (session.Status == WorkoutStatus.InProgress)
     {
-        <div class="sticky-action">
-            <button class="btn btn-success btn-full btn-lg" @onclick="CompleteSession">
+        <div class="workout-finish-action">
+            <button class="btn @(SetsTotal > 0 && SetsDone == SetsTotal ? "btn-success" : "btn-outline") btn-full btn-lg" @onclick="CompleteSession">
                 ✓ Finish Session
             </button>
         </div>
@@ -445,7 +389,6 @@ else
     private int restSeconds = 90;
     private int restRemaining;
     private Timer? restTimer;
-    private Dictionary<(double Weight, double BarWeight), List<PlateLoadingResult>> plateMap = [];
     private Dictionary<int, Dictionary<int, PplPreviousSet>> previousSets = [];
     private Dictionary<int, PplPreviousSet> previousProgressionSets = [];
     private Dictionary<int, IReadOnlyList<PplPreviousSet>> sameWeightHistory = [];
@@ -462,6 +405,7 @@ else
             .MaxBy(p => p.OccurredOn);
     }
     private string? setError;
+    private bool showWorkoutPlan;
     private string? exportError;
     private List<Bar> bars = [];
     private Bar? defaultBar;
@@ -553,7 +497,6 @@ else
             if (exercise.ExerciseSlot is not null && !exercise.IsOneOffSwap)
                 exercise.ExerciseSlot.BarId = barId;
             barPickerExerciseId = null;
-            await BuildPlateMap();
         }
         catch (InvalidOperationException)
         {
@@ -635,22 +578,7 @@ else
             restSeconds = Math.Clamp(session.RestSeconds, 0, 600);
             bars = await PlateCalc.GetBarsAsync();
             defaultBar = bars.FirstOrDefault(b => b.IsDefault) ?? bars.FirstOrDefault();
-            await BuildPlateMap();
         }
-    }
-
-    private async Task BuildPlateMap()
-    {
-        if (session is null) return;
-        var keys = session.Exercises
-            .SelectMany(e => e.Sets.Select(s => s.ActualWeight ?? e.SuggestedWeight)
-                .Append(e.SuggestedWeight)
-                .Where(w => w.HasValue)
-                .Select(w => (Weight: w!.Value, BarWeight: BarFor(e).Weight)))
-            .Distinct();
-        plateMap = [];
-        foreach (var key in keys)
-            plateMap[key] = await PlateCalc.CalculatePlates(key.Weight, key.BarWeight);
     }
 
     private async Task StartSession()
@@ -742,48 +670,67 @@ else
         await LoadSession();
     }
 
-    private async Task OnWeightChanged(PplSessionSet set, PplSessionExercise exercise, ChangeEventArgs e)
+    private (PplSessionExercise Exercise, PplSessionSet Set)? NextSessionSet => session?.Exercises
+        .SelectMany(exercise => exercise.Sets.Where(set => !set.IsCompleted).Select(set => (Exercise: exercise, Set: set)))
+        .OrderBy(entry => entry.Set.IsExtraVolume)
+        .ThenBy(entry => entry.Exercise.OrderInSession)
+        .ThenBy(entry => entry.Set.SetNumber)
+        .Select(entry => ((PplSessionExercise, PplSessionSet)?)entry)
+        .FirstOrDefault();
+
+    private RenderFragment RenderSessionSet(PplSessionExercise exercise, PplSessionSet set, bool focus)
     {
-        if (double.TryParse(e.Value?.ToString(), out var w) && PplSessionService.IsValidWeight(w))
+        var bodyweight = exercise.EffectiveIsBodyweight;
+        var readOnly = session!.Status == WorkoutStatus.Completed;
+        var weight = bodyweight ? null : readOnly ? set.ActualWeight : set.ActualWeight ?? exercise.SuggestedWeight;
+        var label = set.IsExtraVolume ? $"Extra set {set.SetNumber}" : $"Set {set.SetNumber}";
+        var last = previousSets.GetValueOrDefault(exercise.Id)?.GetValueOrDefault(set.SetNumber);
+        (string? Latest, string? SameLoad) History(double? editedWeight)
         {
-            var updatedIds = (await SessionService.UpdateSetWeightAsync(set.Id, w)).ToHashSet();
-            foreach (var s in exercise.Sets.Where(s => updatedIds.Contains(s.Id)))
-                s.ActualWeight = w;
-            if (!set.IsExtraVolume && !exercise.SuggestedWeight.HasValue && !exercise.EffectiveIsBodyweight
-                && exercise.ExerciseSlot is not null && exercise.PplExerciseSlotId is int slotId && !exercise.IsOneOffSwap)
-            {
-                await SessionService.SetStartingWeightAsync(slotId, w);
-                exercise.ExerciseSlot.StartingWeight ??= w;
-                exercise.ExerciseSlot.CurrentWeight ??= w;
-            }
-            await BuildPlateMap();
-            await AutoStart();
+            var sameWeight = FindSameWeightPrevious(exercise, set.SetNumber, editedWeight);
+            var sameIsLatest = sameWeight is not null && last is not null && last.Source is null && last.OccurredOn == sameWeight.OccurredOn;
+            return (
+                last is null || sameIsLatest ? null : FormatPrevious(last, bodyweight, sameLoad: false),
+                sameWeight is null ? null : FormatPrevious(sameWeight, bodyweight, sameLoad: !sameIsLatest));
         }
+        var remove = !focus && !readOnly && exercise.Sets.Count > 1
+            ? EventCallback.Factory.Create(this, () => RemoveSet(set))
+            : default;
+
+        return @<WorkoutSetLogger @key="set.Id" SetLabel="@label" ExerciseName="@(focus ? exercise.ExerciseName : null)"
+                                 Target="@($"Target {set.TargetReps} reps")" Weight="@weight"
+                                 Reps="@(readOnly ? set.ActualReps : set.ActualReps ?? set.TargetReps)" Bodyweight="@bodyweight"
+                                 MaxWeight="@PplSessionService.MaxWeight" MaxReps="@PplSessionService.MaxReps"
+                                 HistoryForWeight="History" BarWeight="@(bodyweight ? null : BarFor(exercise).Weight)" Focus="@focus"
+                                 IsLogged="@set.IsCompleted" ReadOnly="@readOnly" OnRemove="remove"
+                                 OnSave="entry => SaveSet(exercise, set, entry)" />;
     }
 
-    private async Task OnRepsChanged(PplSessionSet set, ChangeEventArgs e)
+    private static string FormatPrevious(PplPreviousSet previous, bool bodyweight, bool sameLoad)
     {
-        if (int.TryParse(e.Value?.ToString(), out var r) && PplSessionService.IsValidReps(r))
-        {
-            set.ActualReps = r;
-            await SessionService.UpdateSetAsync(set.Id, set.ActualWeight, set.ActualReps, set.IsCompleted);
-            await AutoStart();
-        }
+        var label = sameLoad ? "At this weight" : "Last time";
+        var source = previous.Source is null ? "" : $" ({previous.Source})";
+        var weight = bodyweight || previous.Weight is null ? "" : $" × {DisplayWeight(previous.Weight)} lb";
+        var date = sameLoad ? $" · {previous.OccurredOn:MMM d}" : "";
+        return $"{label}{source}: {previous.Reps} reps{weight}{date}";
     }
 
-    private async Task ToggleSet(PplSessionSet set, PplSessionExercise exercise)
+    private async Task SaveSet(PplSessionExercise exercise, PplSessionSet set, WorkoutSetLogger.Entry entry)
     {
-        var wasCompleted = set.IsCompleted;
-        set.IsCompleted = !set.IsCompleted;
-        if (set.IsCompleted)
+        var weightEdited = !exercise.EffectiveIsBodyweight && entry.Weight.HasValue
+            && entry.Weight != (set.ActualWeight ?? exercise.SuggestedWeight);
+        var startTimer = !set.IsCompleted && entry.IsLogged;
+        await SessionService.UpdateSetAsync(set.Id, entry.Weight, entry.Reps, entry.IsLogged, weightEdited);
+        if (weightEdited)
         {
-            set.ActualWeight ??= exercise.SuggestedWeight;
-            set.ActualReps   ??= set.TargetReps;
+            foreach (var later in exercise.Sets.Where(s => s.SetNumber > set.SetNumber && !s.IsCompleted))
+                later.ActualWeight = entry.Weight;
         }
-        await SessionService.UpdateSetAsync(set.Id, set.ActualWeight, set.ActualReps, set.IsCompleted);
+        set.ActualWeight = entry.Weight;
+        set.ActualReps = entry.Reps;
+        set.IsCompleted = entry.IsLogged;
         await AutoStart();
-        if (!wasCompleted && set.IsCompleted)
-            StartRestTimer();
+        if (startTimer) StartRestTimer();
     }
 
     private void StartRestTimer()
@@ -818,7 +765,6 @@ else
         restRemaining = 0;
     }
 
-    private static string FormatRest(int seconds) => $"{seconds / 60}:{seconds % 60:D2}";
 
     public ValueTask DisposeAsync()
     {

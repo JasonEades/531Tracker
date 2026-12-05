@@ -1,0 +1,209 @@
+@inject IPlateCalculatorService PlateCalculator
+
+@if (ReadOnly)
+{
+    <div class="set-summary">
+        <span>@SetLabel</span>
+        <strong>@(IsLogged ? Result : "Not logged")</strong>
+    </div>
+}
+else if (IsLogged)
+{
+    <details class="set-review">
+        <summary class="set-summary">
+            <span>@SetLabel</span>
+            <strong>@Result</strong>
+            <span class="set-edit">Edit</span>
+        </summary>
+        @Editor
+    </details>
+}
+else
+{
+    <div class="set-entry @(Focus ? "set-entry-focus" : "")">
+        @if (ExerciseName is not null)
+        {
+            <h2>@ExerciseName</h2>
+        }
+        <div class="set-entry-label"><strong>@SetLabel</strong> <span>@Target</span></div>
+        @Editor
+    </div>
+}
+
+@code {
+    public readonly record struct Entry(double? Weight, int Reps, bool IsLogged);
+
+    [Parameter, EditorRequired] public string SetLabel { get; set; } = "";
+    [Parameter] public string? ExerciseName { get; set; }
+    [Parameter] public string? Target { get; set; }
+    [Parameter] public string? Comparison { get; set; }
+    [Parameter] public Func<double?, (string? Latest, string? SameLoad)>? HistoryForWeight { get; set; }
+    [Parameter] public double? Weight { get; set; }
+    [Parameter] public int? Reps { get; set; }
+    [Parameter] public double? MaxWeight { get; set; }
+    [Parameter] public int? MaxReps { get; set; }
+    [Parameter] public bool RequireWeight { get; set; }
+    [Parameter] public bool Bodyweight { get; set; }
+    [Parameter] public bool IsLogged { get; set; }
+    [Parameter] public bool ReadOnly { get; set; }
+    [Parameter] public bool Focus { get; set; }
+    [Parameter] public double? BarWeight { get; set; }
+    [Parameter, EditorRequired] public EventCallback<Entry> OnSave { get; set; }
+    [Parameter] public EventCallback OnRemove { get; set; }
+
+    private double? inputWeight;
+    private int? inputReps;
+    private (double? Weight, int? Reps, bool Logged)? previousValues;
+    private bool saving;
+    private string? error;
+    private bool calculatingPlates;
+    private bool showPlates;
+    private double? plateLoad;
+    private double? plateBarWeight;
+    private IReadOnlyList<PlateLoadingResult>? plates;
+    private bool PlatesVisible => showPlates && plateLoad == inputWeight && plateBarWeight == BarWeight;
+    private string Result => Bodyweight || Weight is null
+        ? $"{Reps ?? 0} reps"
+        : $"{Weight:0.##} lb × {Reps ?? 0}";
+
+    protected override void OnParametersSet()
+    {
+        var values = (Weight, Reps, IsLogged);
+        if (previousValues == values) return;
+        previousValues = values;
+        inputWeight = Weight;
+        inputReps = Reps;
+    }
+
+    private RenderFragment Editor => @<div class="set-editor">
+        @{ var history = HistoryForWeight?.Invoke(inputWeight); }
+        @if (history?.Latest is { } latest)
+        {
+            <p class="set-reference">@latest</p>
+        }
+        @if (history?.SameLoad is { } sameLoad)
+        {
+            <p class="set-reference">@sameLoad</p>
+        }
+        @if (Comparison is not null)
+        {
+            <p class="set-reference">@Comparison</p>
+        }
+        <form class="set-form" @onsubmit="() => Save(true)" @onsubmit:preventDefault>
+            @if (!Bodyweight)
+            {
+                <label>
+                    <span>Weight (lb)</span>
+                    <input class="form-control" type="number" inputmode="decimal" min="0" max="@MaxWeight" step="any"
+                           @bind="inputWeight" @bind:event="oninput" required="@RequireWeight" disabled="@(saving || calculatingPlates)" />
+                </label>
+            }
+            <label>
+                <span>Reps</span>
+                <input class="form-control" type="number" inputmode="numeric" min="0" max="@MaxReps" required
+                       @bind="inputReps" @bind:event="oninput" disabled="@saving" />
+            </label>
+            <button class="btn @(Focus ? "btn-primary" : "btn-outline")" type="submit" disabled="@(saving || calculatingPlates)">
+                @(saving ? "Saving…" : IsLogged ? "Save changes" : "Log set")
+            </button>
+        </form>
+        @if (error is not null)
+        {
+            <p class="set-error" role="alert">@error</p>
+        }
+        @if (BarWeight is double bar && inputWeight is double load && double.IsFinite(load) && load >= bar
+             && (MaxWeight is not double maximum || load <= maximum))
+        {
+            <div class="set-plates">
+                <button class="btn btn-ghost" type="button" aria-expanded="@PlatesVisible" disabled="@(saving || calculatingPlates)"
+                        @onclick="TogglePlates">@(calculatingPlates ? "Calculating…" : "Plates per side")</button>
+                @if (PlatesVisible)
+                {
+                    @if (plates is { Count: > 0 })
+                    {
+                        var loadedWeight = bar + 2 * plates.Sum(plate => plate.PlateWeight * plate.CountPerSide);
+                        <div class="plate-chips-inline" aria-label="Plates per side for @load lb">
+                        @foreach (var plate in plates)
+                        {
+                            @for (var i = 0; i < plate.CountPerSide; i++)
+                            {
+                                <span class="plate-chip-sm @PlateTone.For(plate.PlateWeight)">@plate.PlateWeight.ToString("0.##")</span>
+                            }
+                        }
+                        </div>
+                        @if (Math.Abs(loadedWeight - load) > 0.001)
+                        {
+                            <p class="set-reference">These plates load @loadedWeight.ToString("0.##") lb total.</p>
+                        }
+                    }
+                    else
+                    {
+                        <p class="set-reference">@(load == bar ? "Empty bar" : "No plates available for this load.")</p>
+                    }
+                }
+            </div>
+        }
+        @if (IsLogged || OnRemove.HasDelegate)
+        {
+            <div class="set-actions">
+                @if (IsLogged)
+                {
+                    <button class="btn btn-ghost" type="button" disabled="@(saving || calculatingPlates)" @onclick="() => Save(false)">Mark incomplete</button>
+                }
+                @if (OnRemove.HasDelegate)
+                {
+                    <button class="btn btn-ghost" type="button" disabled="@(saving || calculatingPlates)" @onclick="Remove">Remove set</button>
+                }
+            </div>
+        }
+    </div>;
+
+    private async Task Save(bool isLogged)
+    {
+        if (saving || calculatingPlates) return;
+        if (inputReps is not int reps || reps < 0 || (MaxReps is int maxReps && reps > maxReps)
+            || (RequireWeight && inputWeight is null)
+            || (inputWeight is double weight && (!double.IsFinite(weight) || weight < 0 || (MaxWeight is double maxWeight && weight > maxWeight))))
+        {
+            error = "Enter a valid weight and rep count.";
+            return;
+        }
+
+        saving = true;
+        error = null;
+        try { await OnSave.InvokeAsync(new Entry(Bodyweight ? null : inputWeight, reps, isLogged)); }
+        catch (InvalidOperationException ex) { error = ex.Message; }
+        finally { saving = false; }
+    }
+
+    private async Task Remove()
+    {
+        if (saving) return;
+        saving = true;
+        try { await OnRemove.InvokeAsync(); }
+        finally { saving = false; }
+    }
+
+    private async Task TogglePlates()
+    {
+        if (saving || calculatingPlates || inputWeight is not double weight || BarWeight is not double bar) return;
+        if (PlatesVisible)
+        {
+            showPlates = false;
+            return;
+        }
+
+        calculatingPlates = true;
+        try
+        {
+            if (plateLoad != weight || plateBarWeight != bar)
+            {
+                plates = await PlateCalculator.CalculatePlates(weight, bar);
+                plateLoad = weight;
+                plateBarWeight = bar;
+            }
+            showPlates = true;
+        }
+        finally { calculatingPlates = false; }
+    }
+}

@@ -9,10 +9,11 @@
 
 @if (RemainingSeconds > 0)
 {
-    <div class="rest-timer-float @(IsUrgent ? "urgent" : "")" @onclick="OnStopClicked">
-        <span class="rest-timer-float-label">Rest</span>
-        <span class="rest-timer-float-value">@FormatRest(RemainingSeconds)</span>
-    </div>
+    <button type="button" class="rest-timer-float @(IsUrgent ? "urgent" : "")" @onclick="OnStopClicked"
+            aria-label="@($"Stop rest timer, {FormatRest(RemainingSeconds)} remaining")">
+        <span>Rest <strong>@FormatRest(RemainingSeconds)</strong></span>
+        <span class="rest-timer-stop">Stop</span>
+    </button>
 
     @if (IsUrgent)
     {

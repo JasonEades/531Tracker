@@ -18,7 +18,7 @@ public interface IPplSessionService
     Task UpdateSessionDateAsync(int sessionId, DateTime occurredOn);
     Task UpdateRestSecondsAsync(int sessionId, int restSeconds);
     Task UpdateSessionNotesAsync(int sessionId, string? notes);
-    Task UpdateSetAsync(int setId, double? actualWeight, int? actualReps, bool isCompleted);
+    Task UpdateSetAsync(int setId, double? actualWeight, int? actualReps, bool isCompleted, bool weightEdited = false);
     Task<IReadOnlyList<int>> UpdateSetWeightAsync(int setId, double weight);
     /// <summary>Removes a set from an open session (at least one set must remain) and renumbers the rest.</summary>
     Task<bool> RemoveSetAsync(int setId);
@@ -218,7 +218,7 @@ public class PplSessionService(AppDbContext db, ICurrentUserService userContext)
         await db.SaveChangesAsync();
     }
 
-    public async Task UpdateSetAsync(int setId, double? actualWeight, int? actualReps, bool isCompleted)
+    public async Task UpdateSetAsync(int setId, double? actualWeight, int? actualReps, bool isCompleted, bool weightEdited = false)
     {
         if (actualWeight is double w && !IsValidWeight(w))
             throw new ArgumentOutOfRangeException(nameof(actualWeight), $"Weight must be between 0 and {MaxWeight}.");
@@ -234,6 +234,19 @@ public class PplSessionService(AppDbContext db, ICurrentUserService userContext)
             .FirstOrDefaultAsync(s => s.Id == setId && s.SessionExercise.Session.Program.UserId == userId);
         if (set is not null)
         {
+            var exercise = set.SessionExercise;
+            if (weightEdited && actualWeight is double weight && !exercise.EffectiveIsBodyweight)
+            {
+                foreach (var target in IncludingRemainingSets(set))
+                    target.ActualWeight = weight;
+
+                if (weight > 0 && !set.IsExtraVolume && !exercise.IsOneOffSwap
+                    && exercise.SuggestedWeight is null && exercise.ExerciseSlot is { } slot)
+                {
+                    slot.StartingWeight ??= weight;
+                    slot.CurrentWeight ??= weight;
+                }
+            }
             set.ActualWeight = actualWeight;
             set.ActualReps = actualReps;
             set.IsCompleted = isCompleted;
@@ -242,6 +255,9 @@ public class PplSessionService(AppDbContext db, ICurrentUserService userContext)
             await db.SaveChangesAsync();
         }
     }
+
+    private static IEnumerable<PplSessionSet> IncludingRemainingSets(PplSessionSet set) =>
+        set.SessionExercise.Sets.Where(target => target.Id == set.Id || (target.SetNumber > set.SetNumber && !target.IsCompleted));
 
     /// <summary>
     /// Carries forward the weight of the last working set
@@ -495,8 +511,7 @@ public class PplSessionService(AppDbContext db, ICurrentUserService userContext)
             return [];
 
         var updated = new List<int>();
-        foreach (var target in set.SessionExercise.Sets
-                     .Where(s => s.Id == set.Id || (s.SetNumber > set.SetNumber && !s.IsCompleted)))
+        foreach (var target in IncludingRemainingSets(set))
         {
             target.ActualWeight = weight;
             updated.Add(target.Id);

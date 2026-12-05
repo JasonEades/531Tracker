@@ -53,6 +53,8 @@ public static partial class SiteContentSeo
         $"Allow: /fitness-tracker{Environment.NewLine}" +
         $"Disallow: /admin{Environment.NewLine}" +
         $"Disallow: /settings{Environment.NewLine}" +
+        $"Disallow: /progress{Environment.NewLine}" +
+        $"Disallow: /more{Environment.NewLine}" +
         $"Disallow: /login{Environment.NewLine}" +
         $"Disallow: /logout{Environment.NewLine}" +
         $"Disallow: /cycles{Environment.NewLine}" +

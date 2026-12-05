@@ -1,0 +1,21 @@
+@page "/more"
+@attribute [Authorize]
+
+<PageTitle>More — Jason's Garage Lab</PageTitle>
+
+<div class="page-header"><h1>More</h1></div>
+
+<nav class="card more-links" aria-label="More destinations">
+    <a href="/progress">Progress</a>
+    <a href="/body">Body</a>
+    <a href="/protocol">Protocol</a>
+    <a href="/settings">Settings</a>
+    <a href="/blog">Blog</a>
+    <a href="/reviews">Reviews</a>
+    <AuthorizeView Policy="@ContentEditorPolicy.Name">
+        <a href="/admin/content">Manage content</a>
+    </AuthorizeView>
+    <AuthorizeView Roles="Admin">
+        <a href="/admin/users">Manage users</a>
+    </AuthorizeView>
+</nav>

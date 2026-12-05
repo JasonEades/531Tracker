@@ -1,0 +1,289 @@
+@page "/progress"
+@attribute [Authorize]
+@rendermode InteractiveServer
+@inject IDashboardAnalyticsService DashboardAnalyticsService
+
+<PageTitle>Progress — Jason's Garage Lab</PageTitle>
+
+<div class="page-header">
+    <h1>Progress</h1>
+    <p class="page-subtitle">Strength trends, personal records, and training activity</p>
+</div>
+
+@if (analytics is null)
+{
+    <div class="loading" role="status" aria-label="Loading progress"><div class="spinner"></div></div>
+}
+else
+{
+    <div class="dashboard-analytics-grid">
+        <div class="card analytics-card">
+            <div class="card-header">Today's Activity</div>
+            <div class="analytics-stat-grid"><div><strong>@analytics.Steps.Today.ToString("N0")</strong><span>steps today</span></div><div><strong>@analytics.Steps.ThisWeekAverage.ToString("N0")</strong><span>daily avg this week</span></div></div>
+            <div class="analytics-muted">Cardio · @analytics.Steps.Today.ToString("N0") Steps · Google Health</div>
+        </div>
+        <div class="card analytics-card">
+            <div class="card-header">This Week</div>
+            <div class="analytics-stat-grid">
+                <div><strong>@(analytics.ThisWeek.ProgrammedWorkouts + analytics.ThisWeek.PplSessions)</strong><span>workouts</span></div>
+                <div><strong>@analytics.ThisWeek.CardioSessions</strong><span>cardio</span></div>
+                <div><strong>@analytics.ThisWeek.StrengthVolume.ToString("N0")</strong><span>lb volume</span></div>
+            </div>
+
+    @if (analytics.Steps.ThisWeekDaysWithData > 0)
+    {
+        <div class="card analytics-card">
+            <div class="card-header">Steps This Week</div>
+            <div class="analytics-muted">Average @analytics.Steps.ThisWeekAverage.ToString("N0")/day · @analytics.Steps.ThisWeekDaysWithData days with data</div>
+            <div class="analytics-muted">Highest @analytics.Steps.ThisWeekHighest.ToString("N0") · Lowest @analytics.Steps.ThisWeekLowest.ToString("N0")</div>
+            <div class="monthly-chart" aria-label="Weekly steps chart">
+                @foreach (var point in analytics.Steps.ThisWeek)
+                {
+                    <div class="month-column" title="@point.Date.ToString("ddd"): @point.Steps.ToString("N0") steps"><div class="month-bar" style="height:@(point.Steps * 100 / Math.Max(1, analytics.Steps.ThisWeekHighest))%"></div><span>@point.Date.ToString("ddd")</span></div>
+                }
+            </div>
+        </div>
+    }
+        </div>
+        <div class="card analytics-card">
+            <div class="card-header">Year to Date</div>
+            <div class="analytics-stat-grid">
+                <div><strong>@analytics.YearToDate.TotalSessions</strong><span>sessions</span></div>
+                <div><strong>@analytics.YearToDate.CompletedSets</strong><span>sets</span></div>
+                <div><strong>@analytics.YearToDate.CardioMinutes.ToString("N0")</strong><span>cardio min</span></div>
+            </div>
+            <div class="analytics-muted">@analytics.YearToDate.ProgrammedWorkouts programmed · @analytics.YearToDate.AdditionalStrengthSessions additional strength</div>
+        </div>
+    </div>
+
+    @if (analytics.Steps.IsConnected)
+    {
+        <div class="card analytics-card analytics-chart-card">
+            <div class="card-header">Steps — Last 30 Days</div>
+            <div class="analytics-muted">Daily steps from Google Health</div>
+            <div class="steps-30-day-chart" aria-label="Google Health steps for the last 30 days">
+                @foreach (var point in analytics.Steps.Last30Days)
+                {
+                    <div class="steps-30-day-column" title="@point.Date.ToString("d"): @point.Steps.ToString("N0") steps">
+                        <div class="steps-30-day-bar" style="height:@(point.Steps * 100 / Math.Max(1, analytics.Steps.Last30Days.Max(x => x.Steps)))%"></div>
+                        <span>@point.Date.ToString("M/d")</span>
+                    </div>
+                }
+            </div>
+        </div>
+    }
+
+    <div class="card analytics-card analytics-chart-card">
+        <div class="card-header">Training Activity</div>
+        <p class="analytics-description">Completed sessions and actual lifting volume by month. Planned sets are not included in volume.</p>
+        <div class="monthly-chart" aria-label="Monthly training activity chart">
+            @foreach (var month in analytics.MonthlyTraining)
+            {
+                var maxSessions = Math.Max(1, analytics.MonthlyTraining.Max(x => x.Sessions));
+                <div class="month-column" title="@month.Label: @month.Sessions sessions, @month.StrengthVolume.ToString("N0") lb volume">
+                    <div class="month-bar" style="height:@(month.Sessions * 100 / maxSessions)%"></div>
+                    <span>@month.Label</span>
+                </div>
+            }
+        </div>
+        <p class="analytics-summary">@GetActivitySummary()</p>
+    </div>
+
+    @if (analytics.CompoundProgress.Count > 0)
+    {
+        var chart = BuildProgressChart(analytics.CompoundProgress);
+        <div class="card analytics-card analytics-chart-card compound-progress-card">
+            <div class="card-header">Progress Since Day One</div>
+            <p class="analytics-description">@DashboardMetricDefinitions.CompoundProgression <a href="/past-maxes">Add past 1RMs</a></p>
+            <div class="compound-progress-grid">
+                @foreach (var lift in analytics.CompoundProgress)
+                {
+                    <div class="compound-progress-tile" style="--lift-color:@LiftColor(lift.LiftType)">
+                        <div class="compound-progress-name"><span class="compound-progress-swatch"></span>@lift.LiftName</div>
+                        <div class="compound-progress-values">
+                            <div><span>First</span><strong>@FormatWeight(lift.First.Value)</strong><small>@lift.First.Date.ToString("MMM d, yyyy")</small></div>
+                            <div class="compound-progress-arrow" aria-hidden="true">→</div>
+                            <div><span>Current</span><strong>@FormatWeight(lift.Current.Value)</strong><small>@lift.Current.Date.ToString("MMM d, yyyy")</small></div>
+                        </div>
+                        <div class="compound-progress-change @(lift.Change > 0 ? "positive" : lift.Change < 0 ? "negative" : "")">
+                            @FormatChange(lift)
+                        </div>
+                    </div>
+                }
+            </div>
+            @if (chart is not null)
+            {
+                <svg class="compound-progress-chart" viewBox="0 0 @ChartWidth @ChartHeight" role="img" aria-label="Estimated 1RM over time for each compound lift">
+                    @foreach (var tick in chart.YTicks)
+                    {
+                        <g><line class="chart-grid" x1="@ChartLeft" x2="@(ChartWidth - ChartRight)" y1="@F(tick.Y)" y2="@F(tick.Y)" />
+                        <text class="chart-label" x="@(ChartLeft - 6)" y="@F(tick.Y + 4)" text-anchor="end">@tick.Value.ToString("N0")</text></g>
+                    }
+                    @foreach (var tick in chart.XTicks)
+                    {
+                        <g><text class="chart-label" x="@F(tick.X)" y="@(ChartHeight - 6)" text-anchor="middle">@tick.Label</text></g>
+                    }
+                    @foreach (var series in chart.Series)
+                    {
+                        <g style="--lift-color:@LiftColor(series.LiftType)">
+                            <polyline class="chart-line" points="@series.Points" />
+                            @foreach (var point in series.Markers)
+                            {
+                                <circle class="chart-point" cx="@F(point.X)" cy="@F(point.Y)" r="3.5"><title>@series.Name · @point.Date.ToString("MMM d, yyyy") · @point.Value.ToString("N0") lb</title></circle>
+                            }
+                        </g>
+                    }
+                </svg>
+                <div class="compound-progress-legend">
+                    @foreach (var lift in analytics.CompoundProgress)
+                    {
+                        <span style="--lift-color:@LiftColor(lift.LiftType)"><span class="compound-progress-swatch"></span>@lift.LiftName</span>
+                    }
+                </div>
+            }
+        </div>
+    }
+
+    @if (analytics.StrengthProgress.Count > 0)
+    {
+        <div class="card analytics-card">
+            <div class="card-header">Estimated 1RM by Lift</div>
+            <p class="analytics-description">Estimated 1RM uses the existing rounded Epley formula and actual completed sets, plus any <a href="/past-maxes">past 1RMs you entered</a>.</p>
+            <div class="estimated-1rm-table-wrapper">
+                <table class="estimated-1rm-table">
+                    <thead>
+                        <tr>
+                            <th scope="col">Lift</th>
+                            <th scope="col">Current</th>
+                            <th scope="col">3 months</th>
+                            <th scope="col">6 months</th>
+                            <th scope="col">1 year</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var item in analytics.StrengthProgress)
+                        {
+                            <tr>
+                                <th scope="row">@item.ExerciseName</th>
+                                <td>@FormatWeight(item.Current)</td>
+                                <td>@FormatWeight(item.ThreeMonthsAgo)</td>
+                                <td>@FormatWeight(item.SixMonthsAgo)</td>
+                                <td>@FormatWeight(item.OneYearAgo)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
+    else
+    {
+        <div class="card analytics-card empty-analytics"><div class="card-header">Strength Progress</div><p>Complete a few workouts to start seeing strength trends here, or <a href="/past-maxes">enter past 1RMs</a> from before you tracked in the app.</p></div>
+    }
+
+    @if (analytics.PersonalRecords.Count > 0)
+    {
+        <div class="card analytics-card">
+            <div class="card-header">Personal Records</div>
+            <div class="performance-records">
+                @foreach (var record in analytics.PersonalRecords)
+                {
+                    <a class="performance-record performance-record-link"
+                       href="@($"/exercises/{ExerciseHistoryService.BuildKey(record.ExerciseName)}")">
+                        <div>
+                            <strong>@record.ExerciseName</strong>
+                            <div class="analytics-muted">@record.RecordType · @record.Date.ToLocalTime().ToString("MMM d, yyyy")</div>
+                        </div>
+                        <span class="badge badge-success">@FormatPersonalRecord(record)</span>
+                    </a>
+                }
+            </div>
+        </div>
+    }
+
+    @if (analytics.YearToDate.CardioSessions > 0)
+    {
+        <div class="card analytics-card">
+            <div class="card-header">Cardio This Year</div>
+            <div class="analytics-stat-grid"><div><strong>@analytics.YearToDate.CardioSessions</strong><span>sessions</span></div><div><strong>@analytics.YearToDate.CardioMinutes.ToString("N0")</strong><span>minutes</span></div><div><strong>@analytics.YearToDate.CardioDistance.ToString("N0")</strong><span>@(analytics.YearToDate.CardioDistanceUnit?.ToString().ToLowerInvariant() ?? "distance units")</span></div></div>
+        </div>
+    }
+}
+
+@code {
+    private DashboardAnalytics? analytics;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (RendererInfo.IsInteractive)
+            analytics = await DashboardAnalyticsService.GetDashboardAsync();
+    }
+
+    private static string FormatWeight(double? value) => value is null ? "No data" : $"{value:N0} lb";
+
+    private const int ChartWidth = 640, ChartHeight = 240, ChartLeft = 44, ChartRight = 12, ChartTop = 12, ChartBottom = 26;
+
+    private static string F(double value) => value.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+
+    private static string LiftColor(LiftType liftType) => liftType switch
+    {
+        LiftType.Squat => "var(--color-primary)",
+        LiftType.BenchPress => "var(--color-accent)",
+        LiftType.Deadlift => "var(--color-legs)",
+        _ => "var(--color-success)"
+    };
+
+    private static string FormatChange(CompoundLiftProgress lift)
+    {
+        if (lift.History.Count < 2) return "First session logged — keep training to see progress";
+        var percent = lift.ChangePercent is { } p ? $" ({p:+0.#;-0.#;0}%)" : "";
+        var days = (lift.Current.Date - lift.First.Date).Days;
+        return $"{lift.Change:+#,0;-#,0;0} lb{percent} over {days:N0} days";
+    }
+
+    private sealed record ChartTick(double X, double Y, double Value, string Label);
+    private sealed record ChartMarker(double X, double Y, DateTime Date, double Value);
+    private sealed record ChartSeries(LiftType LiftType, string Name, string Points, List<ChartMarker> Markers);
+    private sealed record ProgressChart(List<ChartSeries> Series, List<ChartTick> XTicks, List<ChartTick> YTicks);
+
+    private static ProgressChart? BuildProgressChart(IReadOnlyList<CompoundLiftProgress> lifts)
+    {
+        var points = lifts.SelectMany(l => l.History).ToList();
+        if (points.Count < 2) return null;
+
+        var minDate = points.Min(p => p.Date);
+        var maxDate = points.Max(p => p.Date);
+        var spanDays = Math.Max(1, (maxDate - minDate).TotalDays);
+        var minValue = Math.Floor(points.Min(p => p.Value) * 0.95 / 10) * 10;
+        var maxValue = Math.Ceiling(points.Max(p => p.Value) * 1.05 / 10) * 10;
+        if (maxValue <= minValue) maxValue = minValue + 10;
+
+        var plotWidth = ChartWidth - ChartLeft - ChartRight;
+        var plotHeight = ChartHeight - ChartTop - ChartBottom;
+        double X(DateTime date) => ChartLeft + (date - minDate).TotalDays / spanDays * plotWidth;
+        double Y(double value) => ChartTop + (1 - (value - minValue) / (maxValue - minValue)) * plotHeight;
+
+        var series = lifts.Select(lift =>
+        {
+            var markers = lift.History.Select(p => new ChartMarker(X(p.Date), Y(p.Value), p.Date, p.Value)).ToList();
+            return new ChartSeries(lift.LiftType, lift.LiftName, string.Join(" ", markers.Select(m => $"{F(m.X)},{F(m.Y)}")), markers);
+        }).ToList();
+
+        var yTicks = Enumerable.Range(0, 5)
+            .Select(i => minValue + (maxValue - minValue) * i / 4)
+            .Select(v => new ChartTick(ChartLeft, Y(v), v, ""))
+            .ToList();
+        var xTicks = Enumerable.Range(0, 4)
+            .Select(i => minDate.AddDays(spanDays * i / 3))
+            .Select(d => new ChartTick(X(d), 0, 0, d.ToString(spanDays > 300 ? "MMM yy" : "MMM d")))
+            .ToList();
+
+        return new ProgressChart(series, xTicks, yTicks);
+    }
+    private string GetActivitySummary() => analytics is null ? "" : $"{analytics.YearToDate.TotalSessions} sessions logged this year.";
+    private static string FormatPersonalRecord(PersonalRecord record) => record.RecordType switch
+    {
+        "Rep PR" => $"{record.Value:N0} reps",
+        _ => $"{record.Value:N0} lb"
+    };
+}

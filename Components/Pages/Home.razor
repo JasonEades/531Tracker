@@ -1,75 +1,29 @@
 @page "/"
 @attribute [Authorize]
 @rendermode InteractiveServer
-@using Microsoft.EntityFrameworkCore
-@using FiveThreeOneTracker.Data
 @using FiveThreeOneTracker.Models
 @inject ICycleService CycleService
-@inject ILiftService LiftService
+@inject IWorkoutService WorkoutService
 @inject IPplProgramService PplProgramService
 @inject IPplSessionService PplSessionService
 @inject IUserInitService UserInitService
 @inject ICurrentUserService UserContext
 @inject IDashboardAnalyticsService DashboardAnalyticsService
-@inject AppDbContext Db
 @inject NavigationManager Nav
 
-<PageTitle>Dashboard — Jason's Garage Lab</PageTitle>
+<PageTitle>Today — Jason's Garage Lab</PageTitle>
 
-@if (!loading && (recentReview is not null || recentBlogPost is not null))
-{
-    <div class="dashboard-content-features">
-        @foreach (var featureType in new[] { SiteContentType.ProductReview, SiteContentType.BlogPost })
-        {
-            var item = featureType == SiteContentType.ProductReview ? recentReview : recentBlogPost;
-            var itemTypeLabel = featureType == SiteContentType.ProductReview ? "Product review" : "Blog post";
-            if (item is null)
-            {
-                <div class="dashboard-blog-feature dashboard-blog-feature-empty">
-                    <span class="dashboard-blog-feature-copy">
-                        <span class="dashboard-blog-feature-label">LATEST · @itemTypeLabel.ToUpperInvariant()</span>
-                        <span class="dashboard-blog-feature-caption">No published @(featureType == SiteContentType.ProductReview ? "reviews" : "posts") yet.</span>
-                    </span>
-                </div>
-                continue;
-            }
-
-            var itemUrl = $"/{(item.Type == SiteContentType.ProductReview ? "reviews" : "blog")}/{Uri.EscapeDataString(item.Slug)}";
-            <a class="dashboard-blog-feature" href="@itemUrl" aria-label="@($"Read {itemTypeLabel}: {item.Title}")">
-                <img src="@(item.FeaturedImageUrl ?? "images/baselogo-192.png")"
-                     alt="@(item.FeaturedImageCaption ?? item.Title)"
-                     class="dashboard-blog-feature-image" />
-                <span class="dashboard-blog-feature-copy">
-                    <span class="dashboard-blog-feature-label">LATEST · @itemTypeLabel.ToUpperInvariant()</span>
-                    <span class="dashboard-blog-feature-title">@item.Title</span>
-                    @if (item.Type == SiteContentType.ProductReview && item.Rating is int rating)
-                    {
-                        <span class="dashboard-blog-feature-rating" aria-label="@($"{rating} out of 5 stars")">
-                            <span aria-hidden="true">@RatingStars(rating)</span>
-                            <span>@rating/5</span>
-                        </span>
-                    }
-                    @if (!string.IsNullOrWhiteSpace(item.FeaturedImageCaption))
-                    {
-                        <span class="dashboard-blog-feature-caption">@item.FeaturedImageCaption</span>
-                    }
-                </span>
-            </a>
-        }
-    </div>
-}
+<div class="page-header"><h1>Today</h1></div>
 
 @if (loading)
 {
-    <div class="loading">
-        <div class="spinner"></div>
-    </div>
+    <div class="loading" role="status" aria-label="Loading training"><div class="spinner"></div></div>
 }
 else if (currentCycle is null && activePplProgram is null)
 {
     @* ── Combined empty / get-started state ─────────────────── *@
     <div class="empty-state">
-        <h3>No active program</h3>
+        <h3>Choose a training program</h3>
         <p>Pick a program to set up your training maxes and first week.</p>
         <div class="program-choice-grid mt-3">
             <button class="program-choice-btn" @onclick="() => showSetup = true">
@@ -160,386 +114,146 @@ else if (currentCycle is null && activePplProgram is null)
 }
 else
 {
-    @if (activePplProgram is not null && currentCycle is not null)
-    {
-        <div class="section-header">
-            <h3>Active Programs</h3>
-        </div>
-    }
+    var nextPplDay = pplWeekPlan?.OpenDay ?? pplWeekPlan?.Suggested;
+    var nextCycleWorkout = WorkoutDestination.GetNextCycleWorkout(currentCycle);
+    var preferPpl = activePplProgram is not null && (nextCycleWorkout is null ||
+        (nextCycleWorkout.Status != WorkoutStatus.InProgress && pplWeekPlan?.OpenDay?.HasLoggedSets == true));
 
-    @* -- PPL Hero -- *@
-    @if (activePplProgram is not null)
-    {
-        var suggestedDay = pplWeekPlan?.Suggested;
-        <div class="ppl-hero-card mb-4">
-            <div class="ppl-hero-top">
-                <div>
-                    <div class="hero-subtitle">ACTIVE PPL PROGRAM</div>
-                    @if (suggestedDay is not null)
-                    {
-                        <div class="hero-title">@suggestedDay.Name</div>
-                        <div class="hero-meta">
-                            @activePplProgram.Name · Week @pplWeekPlan!.WeekNumber · @pplWeekPlan.Days.Count(d => d.State == PplDayState.Completed) of @pplWeekPlan.Days.Count done
-                            <span class="badge @GetDayTypeBadge(suggestedDay.DayType) ml-1">@suggestedDay.DayType</span>
-                        </div>
-                    }
-                    else
-                    {
-                        <div class="hero-title">Week complete</div>
-                        <div class="hero-meta">@activePplProgram.Name · Next week starts with your next session</div>
-                    }
-                </div>
-                <div class="ppl-hero-badge">PPL</div>
-            </div>
-
-            @if (pplWeekPlan is not null)
-            {
-                <div class="ppl-week-days" role="list" aria-label="This week's PPL workouts">
-                    @foreach (var day in pplWeekPlan.Days)
-                    {
-                        var isSuggested = day.DayTemplateId == pplWeekPlan.SuggestedDayTemplateId;
-                        <button role="listitem"
-                                class="ppl-week-day @(day.State == PplDayState.Completed ? "done" : "") @(isSuggested ? "next" : "")"
-                                disabled="@pplStarting"
-                                @onclick="() => OpenPplDay(day)">
-                            <span class="badge @GetDayTypeBadge(day.DayType)">@day.DayType</span>
-                            <span class="ppl-week-day-name">@day.Name</span>
-                            <span class="ppl-week-day-state">@GetPplDayStateLabel(day, isSuggested)</span>
-                        </button>
-                    }
-                </div>
-                @if (!string.IsNullOrWhiteSpace(pplError))
-                {
-                    <div class="alert alert-danger mt-2">@pplError</div>
-                }
-            }
-
-            <button class="btn btn-ppl btn-full mt-3" @onclick="StartNextPplSession" disabled="@pplStarting">
-                @(pplWeekPlan?.OpenDay is { } openDay ? $"Continue {openDay.Name}" : suggestedDay is not null ? $"Start {suggestedDay.Name}" : "Start Next Week")
-            </button>
-            <button class="btn btn-outline btn-full mt-2" @onclick='() => Nav.NavigateTo($"/ppl/{activePplProgram.Id}")'>
-                View All Sessions
-            </button>
-            <button class="btn btn-outline btn-full mt-2" @onclick='() => Nav.NavigateTo($"/ppl/{activePplProgram.Id}/workouts")'>
-                Configure Weekly Workouts
-            </button>
-        </div>
-    }
-
-    @* -- 531 Hero -- *@
-    @if (currentCycle is not null)
-    {
-    <div class="hero-card">
-        <div class="flex items-center justify-between mb-2">
-            <div>
-                <div class="hero-subtitle">CURRENT CYCLE</div>
-                <div class="hero-title">@currentCycle.Name</div>
-                <div class="hero-meta">@currentWeekDisplay · @completedWorkouts of @totalWorkouts workouts complete</div>
-            </div>
-            <div class="progress-ring-wrap">
-                <svg class="progress-ring-svg" width="72" height="72" viewBox="0 0 72 72" role="img" aria-label="@progressPercent% of cycle complete">
-                    <circle class="progress-ring-track" cx="36" cy="36" r="30" fill="none" stroke-width="5"/>
-                    <circle class="progress-ring-value" cx="36" cy="36" r="30" fill="none"
-                            stroke-width="5"
-                            stroke-linecap="butt"
-                            stroke-dasharray="@(2 * Math.PI * 30)"
-                            stroke-dashoffset="@(2 * Math.PI * 30 * (1 - progressPercent / 100.0))"
-                            transform="rotate(-90 36 36)"/>
-                    <text class="progress-ring-label" x="36" y="42" text-anchor="middle">@progressPercent%</text>
-                </svg>
-            </div>
-        </div>
-
-        <button class="btn btn-primary btn-full mt-3" @onclick="GoToCycle">
-            Open 5/3/1 Cycle
-        </button>
-    </div>
-
-    @* ── Progress strip ─────────────────────────────────── *@
-    <div class="progress-strip mb-3">
-        <div class="flex items-center justify-between mb-1">
-            <span class="text-muted" style="font-size:var(--text-xs);font-weight:600;text-transform:uppercase;letter-spacing:0.06em">Cycle Progress</span>
-            <span class="text-muted" style="font-size:var(--text-xs)">@completedWorkouts / @totalWorkouts workouts</span>
-        </div>
-        <div class="progress-bar-wrapper">
-            <div class="progress-bar-fill" style="width: @progressPercent%"></div>
-        </div>
-    </div>
-
-    @* ── Stat cards ─────────────────────────────────────── *@
-    <div class="stats-grid">
-        <div class="stat-card">
-            <div class="stat-label">Current Week</div>
-            <div class="stat-value">@currentWeekDisplay</div>
-        </div>
-        <div class="stat-card">
-            <div class="stat-label">Completion</div>
-            <div class="stat-value">@progressPercent<span style="font-size:var(--text-lg)">%</span></div>
-        </div>
-        @foreach (var lift in lifts.Take(2))
+    <section class="today-panel today-next" aria-labelledby="next-workout-title">
+        @if (preferPpl && activePplProgram is not null)
         {
-            <div class="stat-card">
-                <div class="stat-label">@lift.Name TM</div>
-                <div class="stat-value">@lift.TrainingMax<span style="font-size:var(--text-sm);font-weight:400;color:var(--color-text-muted)"> lbs</span></div>
-            </div>
+            <p class="today-kicker">@(nextPplDay?.State == PplDayState.Open ? "Resume" : "Up next") <span>· PPL</span></p>
+            <h2 id="next-workout-title">@(nextPplDay?.Name ?? activePplProgram.Name)</h2>
+            <p class="today-meta">@activePplProgram.Name @if (pplWeekPlan is not null) { <text>· Week @pplWeekPlan.WeekNumber</text> }</p>
+            <button class="btn btn-primary today-start" disabled="@openingWorkout" @onclick="StartNextPplSession">
+                @(openingWorkout ? "Opening…" : nextPplDay?.State == PplDayState.Open ? "Resume workout" : "Start workout")
+            </button>
         }
-    </div>
+        else if (nextCycleWorkout is not null && currentCycle is not null)
+        {
+            <p class="today-kicker">@(nextCycleWorkout.Status == WorkoutStatus.InProgress ? "Resume" : "Up next") <span>· 5/3/1</span></p>
+            <h2 id="next-workout-title">@GetLiftDisplayName(nextCycleWorkout.MainLiftType)</h2>
+            <p class="today-meta">@currentCycle.Name · Week @((int)nextCycleWorkout.Week.WeekNumber)</p>
+            <button class="btn btn-primary today-start" disabled="@openingWorkout" @onclick="() => OpenCycleWorkout(nextCycleWorkout)">
+                @(openingWorkout ? "Opening…" : nextCycleWorkout.Status == WorkoutStatus.InProgress ? "Resume workout" : "Start workout")
+            </button>
+        }
+        else if (currentCycle is not null)
+        {
+            <h2 id="next-workout-title">Cycle complete</h2>
+            <p class="today-meta">@currentCycle.Name</p>
+            <a class="btn btn-primary today-start" href="@($"/cycles/{currentCycle.Id}")">Open cycle</a>
+        }
+    </section>
 
-    @* ── Training Maxes ─────────────────────────────────── *@
-    @if (lifts.Count > 0)
+    @if (workoutError is not null)
     {
-        <div class="card mb-3">
-            <div class="card-header">Training Maxes</div>
-            <div class="card-body" style="padding:0">
-                @foreach (var lift in lifts)
+        <p class="alert alert-danger" role="alert">@workoutError</p>
+    }
+
+    <details class="today-panel today-week">
+        <summary>This week</summary>
+        @if (activePplProgram is not null)
+        {
+            <section class="today-schedule" aria-label="PPL schedule">
+                <div class="today-section-heading">
+                    <h3>@activePplProgram.Name</h3>
+                    @if (pplWeekPlan is not null)
+                    {
+                        <span class="today-meta">@pplWeekPlan.Days.Count(d => d.State == PplDayState.Completed) of @pplWeekPlan.Days.Count done</span>
+                    }
+                </div>
+                @if (pplWeekPlan is not null)
                 {
-                    <div class="tm-row">
-                        <div class="tm-lift">@lift.Name</div>
-                        <div class="tm-weight">@lift.TrainingMax <span class="tm-unit">lbs</span></div>
-                        @if (lift.BbbPercentage > 0)
+                    <ul class="today-days">
+                        @foreach (var day in pplWeekPlan.Days)
                         {
-                            <div class="tm-bbb">BBB @lift.BbbPercentage%</div>
+                            <li>
+                                <button class="today-day" disabled="@openingWorkout" @onclick="() => OpenPplDay(day)">
+                                    <span><span class="badge @GetDayTypeBadge(day.DayType)">@day.DayType</span> @day.Name</span>
+                                    <span class="today-meta">@GetPplDayStateLabel(day, day.DayTemplateId == pplWeekPlan.SuggestedDayTemplateId)</span>
+                                </button>
+                            </li>
                         }
-                    </div>
+                    </ul>
                 }
-            </div>
-        </div>
-    }
-
-    @* ── Upcoming workouts ──────────────────────────────── *@
-    @if (upcomingWorkouts.Count > 0)
-    {
-        <div class="section-header">
-            <h3>Upcoming</h3>
-        </div>
-        <div class="week-grid">
-            @foreach (var wo in upcomingWorkouts)
-            {
-                <button class="workout-item" @onclick="() => GoToWorkout(wo.Id)">
-                    <div class="flex items-center gap-2">
-                        <span class="status-dot @GetStatusClass(wo.Status)"></span>
-                        <div>
-                            <div class="workout-name">@GetLiftDisplayName(wo.MainLiftType)</div>
-                            <div class="workout-meta">Week @((int)wo.Week.WeekNumber) · @GetWeekLabel(wo.Week.WeekNumber)</div>
-                        </div>
-                    </div>
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="color:var(--color-text-muted);flex-shrink:0"><polyline points="9 18 15 12 9 6"/></svg>
-                </button>
-            }
-        </div>
-    }
-    } @* end @if currentCycle *@
+                <div class="today-links">
+                    <a href="@($"/ppl/{activePplProgram.Id}")">View sessions</a>
+                    <a href="@($"/ppl/{activePplProgram.Id}/workouts")">Configure workouts</a>
+                </div>
+            </section>
+        }
+        @if (currentCycle is not null)
+        {
+            var week = nextCycleWorkout?.Week;
+            <section class="today-schedule" aria-label="5/3/1 schedule">
+                <div class="today-section-heading">
+                    <h3>@currentCycle.Name</h3>
+                    @if (week is not null)
+                    {
+                        <span class="today-meta">Week @((int)week.WeekNumber)</span>
+                    }
+                </div>
+                @if (week is not null)
+                {
+                    <ul class="today-days">
+                        @foreach (var workout in week.Workouts.OrderBy(w => w.MainLiftType))
+                        {
+                            <li>
+                                <button class="today-day" disabled="@openingWorkout" @onclick="() => OpenCycleWorkout(workout)">
+                                    <span>@GetLiftDisplayName(workout.MainLiftType)</span>
+                                    <span class="today-meta">@(workout.IsSkipped ? "Skipped" : workout.Status == WorkoutStatus.Completed ? "Done" : workout.Status == WorkoutStatus.InProgress ? "Resume" : "Start")</span>
+                                </button>
+                            </li>
+                        }
+                    </ul>
+                }
+                <div class="today-links">
+                    <a href="@($"/cycles/{currentCycle.Id}")">View cycle</a>
+                    <a href="/exercises?tab=lifts">Training maxes</a>
+                </div>
+            </section>
+        }
+    </details>
 }
 
-@if (analytics is not null)
+@if (!loading)
 {
-    <div class="dashboard-analytics-grid">
-        <div class="card analytics-card">
-            <div class="card-header">Today's Activity</div>
-            <div class="analytics-stat-grid"><div><strong>@analytics.Steps.Today.ToString("N0")</strong><span>steps today</span></div><div><strong>@analytics.Steps.ThisWeekAverage.ToString("N0")</strong><span>daily avg this week</span></div></div>
-            <div class="analytics-muted">Cardio · @analytics.Steps.Today.ToString("N0") Steps · Google Health</div>
+    <section class="today-panel today-progress" aria-labelledby="weekly-progress-title">
+        <div class="today-section-heading">
+            <h2 id="weekly-progress-title">Weekly activity</h2>
+            <a href="/progress">View progress</a>
         </div>
-        <div class="card analytics-card">
-            <div class="card-header">This Week</div>
-            <div class="analytics-stat-grid">
-                <div><strong>@(analytics.ThisWeek.ProgrammedWorkouts + analytics.ThisWeek.PplSessions)</strong><span>workouts</span></div>
-                <div><strong>@analytics.ThisWeek.CardioSessions</strong><span>cardio</span></div>
-                <div><strong>@analytics.ThisWeek.StrengthVolume.ToString("N0")</strong><span>lb volume</span></div>
-            </div>
-
-    @if (analytics.Steps.ThisWeekDaysWithData > 0)
-    {
-        <div class="card analytics-card">
-            <div class="card-header">Steps This Week</div>
-            <div class="analytics-muted">Average @analytics.Steps.ThisWeekAverage.ToString("N0")/day · @analytics.Steps.ThisWeekDaysWithData days with data</div>
-            <div class="analytics-muted">Highest @analytics.Steps.ThisWeekHighest.ToString("N0") · Lowest @analytics.Steps.ThisWeekLowest.ToString("N0")</div>
-            <div class="monthly-chart" aria-label="Weekly steps chart">
-                @foreach (var point in analytics.Steps.ThisWeek)
-                {
-                    <div class="month-column" title="@point.Date.ToString("ddd"): @point.Steps.ToString("N0") steps"><div class="month-bar" style="height:@(point.Steps * 100 / Math.Max(1, analytics.Steps.ThisWeekHighest))%"></div><span>@point.Date.ToString("ddd")</span></div>
-                }
-            </div>
-        </div>
-    }
-        </div>
-        <div class="card analytics-card">
-            <div class="card-header">Year to Date</div>
-            <div class="analytics-stat-grid">
-                <div><strong>@analytics.YearToDate.TotalSessions</strong><span>sessions</span></div>
-                <div><strong>@analytics.YearToDate.CompletedSets</strong><span>sets</span></div>
-                <div><strong>@analytics.YearToDate.CardioMinutes.ToString("N0")</strong><span>cardio min</span></div>
-            </div>
-            <div class="analytics-muted">@analytics.YearToDate.ProgrammedWorkouts programmed · @analytics.YearToDate.AdditionalStrengthSessions additional strength</div>
-        </div>
-    </div>
-
-    @if (analytics.Steps.IsConnected)
-    {
-        <div class="card analytics-card analytics-chart-card">
-            <div class="card-header">Steps — Last 30 Days</div>
-            <div class="analytics-muted">Daily steps from Google Health</div>
-            <div class="steps-30-day-chart" aria-label="Google Health steps for the last 30 days">
-                @foreach (var point in analytics.Steps.Last30Days)
-                {
-                    <div class="steps-30-day-column" title="@point.Date.ToString("d"): @point.Steps.ToString("N0") steps">
-                        <div class="steps-30-day-bar" style="height:@(point.Steps * 100 / Math.Max(1, analytics.Steps.Last30Days.Max(x => x.Steps)))%"></div>
-                        <span>@point.Date.ToString("M/d")</span>
-                    </div>
-                }
-            </div>
-        </div>
-    }
-
-    <div class="card analytics-card analytics-chart-card">
-        <div class="card-header">Training Activity</div>
-        <p class="analytics-description">Completed sessions and actual lifting volume by month. Planned sets are not included in volume.</p>
-        <div class="monthly-chart" aria-label="Monthly training activity chart">
-            @foreach (var month in analytics.MonthlyTraining)
+        @if (analytics is { } summary)
+        {
+            <dl class="today-metrics">
+                <div><dt>Strength sessions</dt><dd>@(summary.ThisWeek.ProgrammedWorkouts + summary.ThisWeek.PplSessions + summary.ThisWeek.AdditionalSessions)</dd></div>
+                <div><dt>Sets logged</dt><dd>@summary.ThisWeek.CompletedSets</dd></div>
+                <div><dt>Cardio sessions</dt><dd>@summary.ThisWeek.CardioSessions</dd></div>
+            </dl>
+            @if (summary.PersonalRecords.OrderByDescending(record => record.Date).FirstOrDefault() is { } latest)
             {
-                var maxSessions = Math.Max(1, analytics.MonthlyTraining.Max(x => x.Sessions));
-                <div class="month-column" title="@month.Label: @month.Sessions sessions, @month.StrengthVolume.ToString("N0") lb volume">
-                    <div class="month-bar" style="height:@(month.Sessions * 100 / maxSessions)%"></div>
-                    <span>@month.Label</span>
-                </div>
+                <a class="today-record" href="@($"/exercises/{ExerciseHistoryService.BuildKey(latest.ExerciseName)}")">
+                    <span><strong>@latest.ExerciseName</strong><br /><span class="today-meta">Latest PR · @latest.RecordType</span></span>
+                    <strong>@latest.Value.ToString("N0") @(latest.RecordType == "Rep PR" ? "reps" : "lb")</strong>
+                </a>
             }
-        </div>
-        <p class="analytics-summary">@GetActivitySummary()</p>
-    </div>
-
-    @if (analytics.CompoundProgress.Count > 0)
-    {
-        var chart = BuildProgressChart(analytics.CompoundProgress);
-        <div class="card analytics-card analytics-chart-card compound-progress-card">
-            <div class="card-header">Progress Since Day One</div>
-            <p class="analytics-description">@DashboardMetricDefinitions.CompoundProgression <a href="/past-maxes">Add past 1RMs</a></p>
-            <div class="compound-progress-grid">
-                @foreach (var lift in analytics.CompoundProgress)
-                {
-                    <div class="compound-progress-tile" style="--lift-color:@LiftColor(lift.LiftType)">
-                        <div class="compound-progress-name"><span class="compound-progress-swatch"></span>@lift.LiftName</div>
-                        <div class="compound-progress-values">
-                            <div><span>First</span><strong>@FormatWeight(lift.First.Value)</strong><small>@lift.First.Date.ToString("MMM d, yyyy")</small></div>
-                            <div class="compound-progress-arrow" aria-hidden="true">→</div>
-                            <div><span>Current</span><strong>@FormatWeight(lift.Current.Value)</strong><small>@lift.Current.Date.ToString("MMM d, yyyy")</small></div>
-                        </div>
-                        <div class="compound-progress-change @(lift.Change > 0 ? "positive" : lift.Change < 0 ? "negative" : "")">
-                            @FormatChange(lift)
-                        </div>
-                    </div>
-                }
-            </div>
-            @if (chart is not null)
-            {
-                <svg class="compound-progress-chart" viewBox="0 0 @ChartWidth @ChartHeight" role="img" aria-label="Estimated 1RM over time for each compound lift">
-                    @foreach (var tick in chart.YTicks)
-                    {
-                        <g><line class="chart-grid" x1="@ChartLeft" x2="@(ChartWidth - ChartRight)" y1="@F(tick.Y)" y2="@F(tick.Y)" />
-                        <text class="chart-label" x="@(ChartLeft - 6)" y="@F(tick.Y + 4)" text-anchor="end">@tick.Value.ToString("N0")</text></g>
-                    }
-                    @foreach (var tick in chart.XTicks)
-                    {
-                        <g><text class="chart-label" x="@F(tick.X)" y="@(ChartHeight - 6)" text-anchor="middle">@tick.Label</text></g>
-                    }
-                    @foreach (var series in chart.Series)
-                    {
-                        <g style="--lift-color:@LiftColor(series.LiftType)">
-                            <polyline class="chart-line" points="@series.Points" />
-                            @foreach (var point in series.Markers)
-                            {
-                                <circle class="chart-point" cx="@F(point.X)" cy="@F(point.Y)" r="3.5"><title>@series.Name · @point.Date.ToString("MMM d, yyyy") · @point.Value.ToString("N0") lb</title></circle>
-                            }
-                        </g>
-                    }
-                </svg>
-                <div class="compound-progress-legend">
-                    @foreach (var lift in analytics.CompoundProgress)
-                    {
-                        <span style="--lift-color:@LiftColor(lift.LiftType)"><span class="compound-progress-swatch"></span>@lift.LiftName</span>
-                    }
-                </div>
-            }
-        </div>
-    }
-
-    @if (analytics.StrengthProgress.Count > 0)
-    {
-        <div class="card analytics-card">
-            <div class="card-header">Estimated 1RM by Lift</div>
-            <p class="analytics-description">Estimated 1RM uses the existing rounded Epley formula and actual completed sets, plus any <a href="/past-maxes">past 1RMs you entered</a>.</p>
-            <div class="estimated-1rm-table-wrapper">
-                <table class="estimated-1rm-table">
-                    <thead>
-                        <tr>
-                            <th scope="col">Lift</th>
-                            <th scope="col">Current</th>
-                            <th scope="col">3 months</th>
-                            <th scope="col">6 months</th>
-                            <th scope="col">1 year</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach (var item in analytics.StrengthProgress)
-                        {
-                            <tr>
-                                <th scope="row">@item.ExerciseName</th>
-                                <td>@FormatWeight(item.Current)</td>
-                                <td>@FormatWeight(item.ThreeMonthsAgo)</td>
-                                <td>@FormatWeight(item.SixMonthsAgo)</td>
-                                <td>@FormatWeight(item.OneYearAgo)</td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
-            </div>
-        </div>
-    }
-    else
-    {
-        <div class="card analytics-card empty-analytics"><div class="card-header">Strength Progress</div><p>Complete a few workouts to start seeing strength trends here, or <a href="/past-maxes">enter past 1RMs</a> from before you tracked in the app.</p></div>
-    }
-
-    @if (analytics.PersonalRecords.Count > 0)
-    {
-        <div class="card analytics-card">
-            <div class="card-header">Personal Records</div>
-            <div class="performance-records">
-                @foreach (var record in analytics.PersonalRecords.Take(12))
-                {
-                    <a class="performance-record performance-record-link"
-                       href="@($"/exercises/{ExerciseHistoryService.BuildKey(record.ExerciseName)}")">
-                        <div>
-                            <strong>@record.ExerciseName</strong>
-                            <div class="analytics-muted">@record.RecordType · @record.Date.ToLocalTime().ToString("MMM d, yyyy")</div>
-                        </div>
-                        <span class="badge badge-success">@FormatPersonalRecord(record)</span>
-                    </a>
-                }
-            </div>
-        </div>
-    }
-
-    @if (analytics.YearToDate.CardioSessions > 0)
-    {
-        <div class="card analytics-card">
-            <div class="card-header">Cardio This Year</div>
-            <div class="analytics-stat-grid"><div><strong>@analytics.YearToDate.CardioSessions</strong><span>sessions</span></div><div><strong>@analytics.YearToDate.CardioMinutes.ToString("N0")</strong><span>minutes</span></div><div><strong>@analytics.YearToDate.CardioDistance.ToString("N0")</strong><span>@(analytics.YearToDate.CardioDistanceUnit?.ToString().ToLowerInvariant() ?? "distance units")</span></div></div>
-        </div>
-    }
+        }
+        else
+        {
+            <p class="today-meta" role="status">Loading activity…</p>
+        }
+    </section>
 }
 
 @code {
     private Cycle? currentCycle;
-    private List<Lift> lifts = [];
-    private List<Workout> upcomingWorkouts = [];
     private PplProgram? activePplProgram;
     private PplWeekPlan? pplWeekPlan;
-    private bool pplStarting;
-    private string? pplError;
-    private bool loading = true;
     private DashboardAnalytics? analytics;
-    private SiteContent? recentReview;
-    private SiteContent? recentBlogPost;
-    private static string RatingStars(int rating) => new string('★', rating) + new string('☆', 5 - rating);
+    private bool openingWorkout;
+    private string? workoutError;
+    private bool loading = true;
     private bool showSetup;
     private bool enableBbb;
     private bool enableWarmup;
@@ -548,137 +262,50 @@ else
     private BbbMode selectedBbbMode = BbbMode.OppositeDay;
     private double selectedBbbPct = 50;
 
-    private int totalWorkouts;
-    private int completedWorkouts;
-    private int progressPercent;
-    private string currentWeekDisplay = "-";
-
     protected override async Task OnInitializedAsync()
     {
-        // Load once the circuit is interactive; prerender shows the loading state instead of querying twice.
         if (!RendererInfo.IsInteractive) return;
 
         var userId = await UserContext.GetUserIdOrNullAsync();
         if (userId is not null)
             await UserInitService.EnsureUserInitializedAsync(userId);
-        await LoadData();
+        await LoadPrograms();
+        analytics = await DashboardAnalyticsService.GetDashboardAsync(includeDetails: false);
         loading = false;
     }
 
-    private async Task LoadData()
+    private async Task LoadPrograms()
     {
-        recentReview = await Db.SiteContents.AsNoTracking()
-            .Where(post => post.Type == SiteContentType.ProductReview && post.Status == SiteContentStatus.Published)
-            .OrderByDescending(post => post.PublishedAtUtc)
-            .ThenByDescending(post => post.Id)
-            .FirstOrDefaultAsync();
-        recentBlogPost = await Db.SiteContents.AsNoTracking()
-            .Where(post => post.Type == SiteContentType.BlogPost && post.Status == SiteContentStatus.Published)
-            .OrderByDescending(post => post.PublishedAtUtc)
-            .ThenByDescending(post => post.Id)
-            .FirstOrDefaultAsync();
-        analytics = await DashboardAnalyticsService.GetDashboardAsync();
         currentCycle = await CycleService.GetCurrentCycleAsync();
-        if (analytics.Program.ProgramType == "5/3/1")
-        {
-            totalWorkouts = analytics.Program.PlannedSessions;
-            completedWorkouts = analytics.Program.CompletedSessions;
-            progressPercent = analytics.Program.CompletionPercent;
-        }
-        lifts = await LiftService.GetAllLiftsAsync();
         activePplProgram = await PplProgramService.GetActiveProgramAsync();
+        pplWeekPlan = null;
         if (activePplProgram is not null)
         {
             try { pplWeekPlan = await PplProgramService.GetWeekPlanAsync(activePplProgram.Id); }
-            catch (InvalidOperationException) { pplWeekPlan = null; }
-        }
-
-        if (currentCycle is not null)
-        {
-            var allWorkouts = currentCycle.Weeks.SelectMany(w => w.Workouts).ToList();
-
-            var activeWeek = currentCycle.Weeks
-                .OrderBy(w => w.WeekNumber)
-                .FirstOrDefault(w => w.Workouts.Any(wo => wo.Status != WorkoutStatus.Completed));
-            currentWeekDisplay = activeWeek is not null
-                ? $"Week {(int)activeWeek.WeekNumber}"
-                : "Done";
-
-            upcomingWorkouts = allWorkouts
-                .Where(w => w.Status != WorkoutStatus.Completed)
-                .OrderBy(w => w.Week.WeekNumber).ThenBy(w => w.MainLiftType)
-                .Take(6)
-                .ToList();
+            catch (InvalidOperationException) { }
         }
     }
 
-    private static string FormatWeight(double? value) => value is null ? "No data" : $"{value:N0} lb";
-
-    private const int ChartWidth = 640, ChartHeight = 240, ChartLeft = 44, ChartRight = 12, ChartTop = 12, ChartBottom = 26;
-
-    private static string F(double value) => value.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
-
-    private static string LiftColor(LiftType liftType) => liftType switch
+    private async Task OpenCycleWorkout(Workout workout)
     {
-        LiftType.Squat => "var(--color-primary)",
-        LiftType.BenchPress => "var(--color-accent)",
-        LiftType.Deadlift => "var(--color-legs)",
-        _ => "var(--color-success)"
-    };
-
-    private static string FormatChange(CompoundLiftProgress lift)
-    {
-        if (lift.History.Count < 2) return "First session logged — keep training to see progress";
-        var percent = lift.ChangePercent is { } p ? $" ({p:+0.#;-0.#;0}%)" : "";
-        var days = (lift.Current.Date - lift.First.Date).Days;
-        return $"{lift.Change:+#,0;-#,0;0} lb{percent} over {days:N0} days";
-    }
-
-    private sealed record ChartTick(double X, double Y, double Value, string Label);
-    private sealed record ChartMarker(double X, double Y, DateTime Date, double Value);
-    private sealed record ChartSeries(LiftType LiftType, string Name, string Points, List<ChartMarker> Markers);
-    private sealed record ProgressChart(List<ChartSeries> Series, List<ChartTick> XTicks, List<ChartTick> YTicks);
-
-    private static ProgressChart? BuildProgressChart(IReadOnlyList<CompoundLiftProgress> lifts)
-    {
-        var points = lifts.SelectMany(l => l.History).ToList();
-        if (points.Count < 2) return null;
-
-        var minDate = points.Min(p => p.Date);
-        var maxDate = points.Max(p => p.Date);
-        var spanDays = Math.Max(1, (maxDate - minDate).TotalDays);
-        var minValue = Math.Floor(points.Min(p => p.Value) * 0.95 / 10) * 10;
-        var maxValue = Math.Ceiling(points.Max(p => p.Value) * 1.05 / 10) * 10;
-        if (maxValue <= minValue) maxValue = minValue + 10;
-
-        var plotWidth = ChartWidth - ChartLeft - ChartRight;
-        var plotHeight = ChartHeight - ChartTop - ChartBottom;
-        double X(DateTime date) => ChartLeft + (date - minDate).TotalDays / spanDays * plotWidth;
-        double Y(double value) => ChartTop + (1 - (value - minValue) / (maxValue - minValue)) * plotHeight;
-
-        var series = lifts.Select(lift =>
+        if (openingWorkout) return;
+        openingWorkout = true;
+        workoutError = null;
+        try
         {
-            var markers = lift.History.Select(p => new ChartMarker(X(p.Date), Y(p.Value), p.Date, p.Value)).ToList();
-            return new ChartSeries(lift.LiftType, lift.LiftName, string.Join(" ", markers.Select(m => $"{F(m.X)},{F(m.Y)}")), markers);
-        }).ToList();
-
-        var yTicks = Enumerable.Range(0, 5)
-            .Select(i => minValue + (maxValue - minValue) * i / 4)
-            .Select(v => new ChartTick(ChartLeft, Y(v), v, ""))
-            .ToList();
-        var xTicks = Enumerable.Range(0, 4)
-            .Select(i => minDate.AddDays(spanDays * i / 3))
-            .Select(d => new ChartTick(X(d), 0, 0, d.ToString(spanDays > 300 ? "MMM yy" : "MMM d")))
-            .ToList();
-
-        return new ProgressChart(series, xTicks, yTicks);
+            if (workout.Status == WorkoutStatus.NotStarted)
+                await WorkoutService.StartWorkoutAsync(workout.Id);
+            Nav.NavigateTo($"/workout/{workout.Id}");
+        }
+        catch (InvalidOperationException ex)
+        {
+            workoutError = ex.Message;
+        }
+        finally
+        {
+            openingWorkout = false;
+        }
     }
-    private string GetActivitySummary() => analytics is null ? "" : $"{analytics.YearToDate.TotalSessions} sessions logged this year.";
-    private static string FormatPersonalRecord(PersonalRecord record) => record.RecordType switch
-    {
-        "Rep PR" => $"{record.Value:N0} reps",
-        _ => $"{record.Value:N0} lb"
-    };
 
     private async Task CreateFirstCycle()
     {
@@ -686,7 +313,7 @@ else
         var mode = enableBbb ? selectedBbbMode : BbbMode.None;
         await CycleService.CreateCycleAsync(mode, selectedBbbPct, enableWarmup, enableFivesPro, enableFsl);
         showSetup = false;
-        await LoadData();
+        await LoadPrograms();
         loading = false;
     }
 
@@ -707,7 +334,10 @@ else
         if (activePplProgram is null) return;
         if (day.SessionId is int sessionId && day.State != PplDayState.Available)
         {
-            Nav.NavigateTo($"/ppl/session/{sessionId}");
+            if (day.State == PplDayState.Open)
+                await RunPplStart(() => PplProgramService.GetOrCreateNextSessionAsync(activePplProgram.Id));
+            else
+                Nav.NavigateTo($"/ppl/session/{sessionId}");
             return;
         }
         await RunPplStart(() => PplProgramService.StartSessionAsync(activePplProgram.Id, day.DayTemplateId));
@@ -715,20 +345,22 @@ else
 
     private async Task RunPplStart(Func<Task<PplSession>> start)
     {
-        pplStarting = true;
-        pplError = null;
+        openingWorkout = true;
+        workoutError = null;
         try
         {
             var session = await start();
+            if (session.Status == WorkoutStatus.NotStarted)
+                await PplSessionService.StartSessionAsync(session.Id);
             Nav.NavigateTo($"/ppl/session/{session.Id}");
         }
         catch (InvalidOperationException ex)
         {
-            pplError = ex.Message;
+            workoutError = ex.Message;
         }
         finally
         {
-            pplStarting = false;
+            openingWorkout = false;
         }
     }
 
@@ -739,14 +371,6 @@ else
         _ => isSuggested ? "Up next" : "Start"
     };
 
-    private void GoToWorkout(int id) => Nav.NavigateTo("/workout/" + id);
-
-    private void GoToCycle()
-    {
-        if (currentCycle is not null)
-            Nav.NavigateTo("/cycles/" + currentCycle.Id);
-    }
-
     private static string GetLiftDisplayName(LiftType lt) => lt switch
     {
         LiftType.Squat       => "Squat",
@@ -754,22 +378,6 @@ else
         LiftType.Deadlift    => "Deadlift",
         LiftType.OverheadPress => "Overhead Press",
         _                    => lt.ToString()
-    };
-
-    private static string GetWeekLabel(WeekNumber wn) => wn switch
-    {
-        WeekNumber.Week1 => "5s",
-        WeekNumber.Week2 => "3s",
-        WeekNumber.Week3 => "5/3/1",
-        WeekNumber.Week4 => "Deload",
-        _                => ""
-    };
-
-    private static string GetStatusClass(WorkoutStatus s) => s switch
-    {
-        WorkoutStatus.Completed  => "status-completed",
-        WorkoutStatus.InProgress => "status-in-progress",
-        _                        => "status-not-started",
     };
 
     private static string GetDayTypeBadge(PplDayType t) => t switch

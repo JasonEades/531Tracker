@@ -40,39 +40,6 @@ else
                     <span class="badge @(workout.IsSkipped ? "badge-muted" : GetStatusBadgeClass(workout.Status)) ml-1">@(workout.IsSkipped ? "Skipped" : GetStatusLabel(workout.Status))</span>
                 </div>
             </div>
-            <div class="workout-actions">
-                <button class="btn btn-outline btn-sm export-icon-button" title="Export Markdown" aria-label="Export Markdown"
-                        @onclick="() => Export(WorkoutExportFormat.Markdown)" disabled="@exporting">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="14" y2="17"/></svg>
-                </button>
-                <button class="btn btn-outline btn-sm export-icon-button" title="Export PDF" aria-label="Export PDF"
-                        @onclick="() => Export(WorkoutExportFormat.Pdf)" disabled="@exporting">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M8 15h2a1.5 1.5 0 0 0 0-3H8v5m5-5h1a2 2 0 0 1 0 4h-1v-4m4 0h3m-3 0v5"/></svg>
-                </button>
-                @if (workout.Status == WorkoutStatus.NotStarted)
-                {
-                    <button class="btn btn-primary" @onclick="StartWorkout">▶ Start</button>
-                }
-                @if (workout.Status != WorkoutStatus.Completed)
-                {
-                    @if (confirmSkip)
-                    {
-                        <span class="skip-confirm">Skip and clear anything logged?
-                            <button class="btn btn-danger btn-sm" @onclick="SkipWorkout">Skip</button>
-                            <button class="btn btn-ghost btn-sm" @onclick="() => confirmSkip = false">Cancel</button>
-                        </span>
-                    }
-                    else
-                    {
-                        <button class="btn btn-outline btn-sm" title="Close this workout without training (e.g. injury) — no sets logged"
-                                @onclick="() => confirmSkip = true">⏭ Skip</button>
-                    }
-                }
-                @if (workout.Status == WorkoutStatus.Completed)
-                {
-                    <button class="btn btn-outline btn-sm" @onclick="ReopenWorkout">↩ Reopen</button>
-                }
-            </div>
         </div>
 
     @if (!string.IsNullOrWhiteSpace(exportError))
@@ -81,501 +48,401 @@ else
     }
     </div>
 
-    <div class="session-date-row">
-        <label for="workout-date">Workout date</label>
-        <input id="workout-date" class="form-control form-control-sm" type="date" @bind="workoutDate" />
-        <button class="btn btn-outline btn-sm" @onclick="SaveWorkoutDate" disabled="@savingWorkoutDate">
-            @(savingWorkoutDate ? "Saving…" : "Save Date")
-        </button>
-    </div>
-
-    <div class="session-date-row">
-        <label for="workout-rest">Rest timer</label>
-        <input id="workout-rest" class="form-control form-control-sm" type="number" min="0" max="600" step="5"
-               value="@restSeconds" @onchange="SaveRestSeconds" />
-        <span class="text-muted">seconds</span>
-        @if (restRemaining > 0)
-        {
-            <span class="badge badge-warning">@FormatRest(restRemaining)</span>
-            <button class="btn btn-outline btn-sm" @onclick="StopRestTimer">Stop</button>
-        }
-    </div>
-
-    <RestTimerOverlay RemainingSeconds="restRemaining" OnStop="StopRestTimer" />
-
-    @* ── Bar Selector ─────────────────────────────────── *@
-    <div class="bar-selector-row">
-        @if (showBarPicker)
-        {
-            <select class="form-control" style="max-width:260px" value="@(workout.BarId ?? 0)" @onchange="OnBarSelected">
-                <option value="0">Default — @(defaultBar?.Name ?? "Bar") (@FormatPlate(defaultBar?.Weight ?? 45) lbs)</option>
-                @foreach (var bar in bars.Where(b => !b.IsDefault))
-                {
-                    <option value="@bar.Id">@bar.Name (@FormatPlate(bar.Weight) lbs)</option>
-                }
-            </select>
-            <button class="btn btn-sm btn-outline" @onclick="() => showBarPicker = false">Done</button>
-        }
-        else
-        {
-            <span class="bar-selector-label">Bar: <strong>@CurrentBarName</strong> (@FormatPlate(CurrentBarWeight) lbs)</span>
-            <button class="btn btn-sm btn-outline" @onclick="() => showBarPicker = true">Change Bar</button>
-        }
-    </div>
-
     @* ── Progress bar ─────────────────────────────────── *@
     <div class="sets-progress mb-3">
         <div class="flex items-center justify-between mb-1">
             <span class="sets-progress-label">Sets Completed</span>
-            <span class="sets-progress-label">@SetsDone / @SetsTotal</span>
+            <span class="sets-progress-label" aria-live="polite">@SetsDone / @SetsTotal</span>
         </div>
         <div class="progress-bar-wrapper">
             <div class="progress-bar-fill" style="width:@SetsPct%"></div>
         </div>
     </div>
 
-    @* ── Workout Notes ─────────────────────────────────── *@
-    <div class="workout-notes-section">
-        <div class="section-heading-row">
-            <div>
-                <h2 class="section-heading">Workout Notes</h2>
-                <p class="section-subtitle">Optional notes for this workout session only.</p>
-            </div>
-            <button class="btn btn-sm btn-primary" @onclick="SaveWorkoutNotes" disabled="@savingWorkoutNotes">
-                @(savingWorkoutNotes ? "Saving…" : "Save Notes")
+    <RestTimerOverlay RemainingSeconds="restRemaining" OnStop="StopRestTimer" />
+
+    @if (workout.Status != WorkoutStatus.Completed && !showWorkoutPlan &&
+         NextProgrammedSet is { } next)
+    {
+        @RenderProgrammedSet(next, true)
+    }
+
+    <details class="workout-controls-panel">
+        <summary>Workout options</summary>
+        <div class="workout-actions">
+            <button class="btn btn-outline btn-sm export-icon-button" title="Export Markdown" aria-label="Export Markdown"
+                    @onclick="() => Export(WorkoutExportFormat.Markdown)" disabled="@exporting">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="14" y2="17"/></svg>
+            </button>
+            <button class="btn btn-outline btn-sm export-icon-button" title="Export PDF" aria-label="Export PDF"
+                    @onclick="() => Export(WorkoutExportFormat.Pdf)" disabled="@exporting">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M8 15h2a1.5 1.5 0 0 0 0-3H8v5m5-5h1a2 2 0 0 1 0 4h-1v-4m4 0h3m-3 0v5"/></svg>
+            </button>
+            @if (workout.Status == WorkoutStatus.NotStarted)
+            {
+                <button class="btn btn-primary" @onclick="StartWorkout">▶ Start</button>
+            }
+            @if (workout.Status != WorkoutStatus.Completed)
+            {
+                @if (confirmSkip)
+                {
+                    <span class="skip-confirm">Skip and clear anything logged?
+                        <button class="btn btn-danger btn-sm" @onclick="SkipWorkout">Skip</button>
+                        <button class="btn btn-ghost btn-sm" @onclick="() => confirmSkip = false">Cancel</button>
+                    </span>
+                }
+                else
+                {
+                    <button class="btn btn-outline btn-sm" title="Close this workout without training (e.g. injury) — no sets logged"
+                            @onclick="() => confirmSkip = true">⏭ Skip</button>
+                }
+            }
+            @if (workout.Status == WorkoutStatus.Completed)
+            {
+                <button class="btn btn-outline btn-sm" @onclick="ReopenWorkout">↩ Reopen</button>
+            }
+        </div>
+        <div class="session-date-row">
+            <label for="workout-date">Workout date</label>
+            <input id="workout-date" class="form-control form-control-sm" type="date" @bind="workoutDate" />
+            <button class="btn btn-outline btn-sm" @onclick="SaveWorkoutDate" disabled="@savingWorkoutDate">
+                @(savingWorkoutDate ? "Saving…" : "Save Date")
             </button>
         </div>
-        <textarea class="form-control workout-notes-input" rows="5" @bind="workout.Notes"
-                  placeholder="How did this workout feel? Record energy, recovery, changes, or anything unusual."></textarea>
-    </div>
 
+        <div class="session-date-row">
+            <label for="workout-rest">Rest timer</label>
+            <input id="workout-rest" class="form-control form-control-sm" type="number" min="0" max="600" step="5"
+                   value="@restSeconds" @onchange="SaveRestSeconds" />
+            <span class="text-muted">seconds</span>
+        </div>
+
+        @* ── Bar Selector ─────────────────────────────────── *@
+        <div class="bar-selector-row">
+            @if (showBarPicker)
+            {
+                <select class="form-control" style="max-width:260px" aria-label="Workout bar" value="@(workout.BarId ?? 0)" @onchange="OnBarSelected">
+                    <option value="0">Default — @(defaultBar?.Name ?? "Bar") (@FormatPlate(defaultBar?.Weight ?? 45) lbs)</option>
+                    @foreach (var bar in bars.Where(b => !b.IsDefault))
+                    {
+                        <option value="@bar.Id">@bar.Name (@FormatPlate(bar.Weight) lbs)</option>
+                    }
+                </select>
+                <button class="btn btn-sm btn-outline" @onclick="() => showBarPicker = false">Done</button>
+            }
+            else
+            {
+                <span class="bar-selector-label">Bar: <strong>@CurrentBarName</strong> (@FormatPlate(CurrentBarWeight) lbs)</span>
+                <button class="btn btn-sm btn-outline" @onclick="() => showBarPicker = true">Change Bar</button>
+            }
+        </div>
+
+        @* ── Workout Notes ─────────────────────────────────── *@
+        <div class="workout-notes-section">
+            <div class="section-heading-row">
+                <div>
+                    <h2 class="section-heading">Workout Notes</h2>
+                    <p class="section-subtitle">Optional notes for this workout session only.</p>
+                </div>
+                <button class="btn btn-sm btn-primary" @onclick="SaveWorkoutNotes" disabled="@savingWorkoutNotes">
+                    @(savingWorkoutNotes ? "Saving…" : "Save Notes")
+                </button>
+            </div>
+            <textarea class="form-control workout-notes-input" rows="5" @bind="workout.Notes"
+                      placeholder="How did this workout feel? Record energy, recovery, changes, or anything unusual."></textarea>
+        </div>
+    </details>
     @if (workout.Status != WorkoutStatus.Completed)
     {
         <VoiceNotesButton OnTranscript="AppendVoiceNotes" Disabled="@savingVoiceNotes" />
     }
 
-    @* ── Warmup Sets ──────────────────────────────────── *@
-    @if (warmupSets.Count > 0)
+    @if (workout.Status != WorkoutStatus.Completed)
     {
+        <button class="btn btn-outline workout-plan-toggle" aria-expanded="@showWorkoutPlan"
+                @onclick="() => showWorkoutPlan = !showWorkoutPlan">
+            @(showWorkoutPlan ? "Back to current set" : "View full workout")
+        </button>
+    }
+
+    @if (workout.Status == WorkoutStatus.Completed || showWorkoutPlan)
+    {
+        @* ── Warmup Sets ──────────────────────────────────── *@
+        @if (warmupSets.Count > 0)
+        {
+            <div class="exercise-section">
+                <div class="exercise-section-header">
+                    <div class="exercise-section-title">
+                        Warmup — @GetLiftDisplayName(workout.MainLiftType)
+                    </div>
+                    <span class="badge badge-muted">2×5</span>
+                </div>
+                @foreach (var set in warmupSets)
+                {
+                    @RenderProgrammedSet(set, false)
+                }
+            </div>
+        }
+
+        @* ── Main Lift Sets ───────────────────────────────── *@
         <div class="exercise-section">
             <div class="exercise-section-header">
                 <div class="exercise-section-title">
-                    Warmup — @GetLiftDisplayName(workout.MainLiftType)
+                    Main Lift — @GetLiftDisplayName(workout.MainLiftType)
                 </div>
-                <span class="badge badge-muted">2×5</span>
+                <span class="badge badge-primary">@GetWeekLabel(workout.Week.WeekNumber)</span>
             </div>
-            @foreach (var set in warmupSets)
+            @foreach (var set in mainSets)
             {
-                <div class="set-card @(set.IsCompleted ? "completed-set" : "")">
-                    <div class="set-num">@set.SetNumber</div>
-                    <div class="set-info">
-                        <div class="set-weight-label">@set.PrescribedWeight <span class="set-unit">lbs</span></div>
-                        <div class="set-reps-label">× @set.PrescribedReps reps</div>
-                        @if (plateMap.TryGetValue(set.PrescribedWeight, out var plates) && plates.Count > 0)
-                        {
-                            <div class="plate-chips-inline">
-                                @foreach (var p in plates)
-                                {
-                                    @for (int i = 0; i < p.CountPerSide; i++)
-                                    {
-                                        <span class="plate-chip-sm @PlateTone.For(p.PlateWeight)">@FormatPlate(p.PlateWeight)</span>
-                                    }
-                                }
-                            </div>
-                        }
-                    </div>
-                    <div class="set-inputs">
-                        <input class="set-input" type="number" inputmode="numeric"
-                               value="@(set.ActualWeight ?? set.PrescribedWeight)"
-                               @onchange="e => OnWeightChanged(set, e)" step="5"
-                               disabled="@(workout.Status == WorkoutStatus.Completed)" />
-                        <input class="set-input" type="number" inputmode="numeric"
-                               value="@(set.ActualReps ?? set.PrescribedReps)"
-                               @onchange="e => OnRepsChanged(set, e)" min="0"
-                               disabled="@(workout.Status == WorkoutStatus.Completed)" />
-                    </div>
-                    <button class="check-btn @(set.IsCompleted ? "checked" : "")"
-                            @onclick="() => ToggleSet(set)"
-                            disabled="@(workout.Status == WorkoutStatus.Completed)">
-                        @(set.IsCompleted ? "✓" : "")
-                    </button>
-                </div>
+                @RenderProgrammedSet(set, false)
             }
         </div>
-    }
 
-    @* ── Main Lift Sets ───────────────────────────────── *@
-    <div class="exercise-section">
-        <div class="exercise-section-header">
-            <div class="exercise-section-title">
-                Main Lift — @GetLiftDisplayName(workout.MainLiftType)
+        @* ── Additional Sets ───────────────────────────────── *@
+        <div class="exercise-section">
+            <div class="exercise-section-header">
+                <div class="exercise-section-title">Additional Sets — @GetLiftDisplayName(workout.MainLiftType)</div>
+                @if (!showAdditionalSetForm)
+                {
+                    <button class="btn btn-sm btn-primary" @onclick="BeginAdditionalSet">+ Add Set</button>
+                }
             </div>
-            <span class="badge badge-primary">@GetWeekLabel(workout.Week.WeekNumber)</span>
-        </div>
-        @foreach (var set in mainSets)
-        {
-            var isAmrap = !(workout.Week.Cycle.IsFivesPro)
-                && set.SetNumber == mainSets.Count
-                && workout.Week.WeekNumber != WeekNumber.Week4;
-            <div class="set-card @(set.IsCompleted ? "completed-set" : "")">
-                <div class="set-num">@set.SetNumber</div>
-                <div class="set-info">
-                    <div class="set-weight-label">
-                        @set.PrescribedWeight <span class="set-unit">lbs</span>
-                        @if (isAmrap)
-                        {
-                            <span class="badge badge-amrap ml-1">AMRAP</span>
-                        }
-                    </div>
-                    <div class="set-reps-label">
-                        × @(isAmrap ? $"{set.PrescribedReps}+" : set.PrescribedReps.ToString()) reps
-                    </div>
-                    @{ var blurb = GetProgressBlurb(set); }
-                    @if (blurb is not null)
+            <div class="additional-sets-scroll">
+                @if (additionalSets.Count == 0 && !showAdditionalSetForm)
+                {
+                    <p class="section-subtitle additional-sets-empty">Record extra work without changing the programmed sets.</p>
+                }
+                @foreach (var set in additionalSets)
+                {
+                    @if (editingAdditionalSetId == set.Id)
                     {
-                        <div class="set-blurb @(blurb.Value.Positive ? "set-blurb-positive" : "")">@blurb.Value.Text</div>
-                    }
-                    @if (plateMap.TryGetValue(set.PrescribedWeight, out var plates) && plates.Count > 0)
-                    {
-                        <div class="plate-chips-inline">
-                            @foreach (var p in plates)
-                            {
-                                @for (int i = 0; i < p.CountPerSide; i++)
-                                {
-                                    <span class="plate-chip-sm @PlateTone.For(p.PlateWeight)">@FormatPlate(p.PlateWeight)</span>
-                                }
-                            }
+                        <div class="set-card">
+                            <div class="set-num">@set.Sequence</div>
+                            <div class="set-inputs" style="flex:1;flex-wrap:wrap">
+                                <select class="form-control" @bind="editAdditionalType">
+                                    @foreach (var type in Enum.GetValues<AdditionalSetType>()) { <option value="@type">@GetAdditionalSetTypeLabel(type)</option> }
+                                </select>
+                                <input class="set-input" type="number" min="0" step="0.5" @bind="editAdditionalWeight" />
+                                <input class="set-input" type="number" min="1" @bind="editAdditionalReps" />
+                                <input class="set-input" type="number" min="0" max="10" step="0.5" placeholder="RPE" @bind="editAdditionalRpe" />
+                                <input class="set-input" type="number" min="0" step="0.5" placeholder="RIR" @bind="editAdditionalRir" />
+                                <input class="form-control" placeholder="Set notes" @bind="editAdditionalNotes" />
+                            </div>
+                            <button class="btn btn-sm btn-primary" @onclick="() => SaveAdditionalSetEdit(set)">Save</button>
+                            <button class="btn btn-sm btn-outline" @onclick="CancelAdditionalSetEdit">Cancel</button>
                         </div>
                     }
-                </div>
-                <div class="set-inputs">
-                    <input class="set-input" type="number" inputmode="numeric"
-                           value="@(set.ActualWeight ?? set.PrescribedWeight)"
-                           @onchange="e => OnWeightChanged(set, e)" step="5"
-                           disabled="@(workout.Status == WorkoutStatus.Completed)" />
-                    <input class="set-input" type="number" inputmode="numeric"
-                           value="@(set.ActualReps ?? set.PrescribedReps)"
-                           @onchange="e => OnRepsChanged(set, e)" min="0"
-                           disabled="@(workout.Status == WorkoutStatus.Completed)" />
-                </div>
-                <button class="check-btn @(set.IsCompleted ? "checked" : "")"
-                        @onclick="() => ToggleSet(set)"
-                        disabled="@(workout.Status == WorkoutStatus.Completed)">
-                    @(set.IsCompleted ? "✓" : "")
-                </button>
-            </div>
-        }
-    </div>
-
-    @* ── Additional Sets ───────────────────────────────── *@
-    <div class="exercise-section">
-        <div class="exercise-section-header">
-            <div class="exercise-section-title">Additional Sets — @GetLiftDisplayName(workout.MainLiftType)</div>
-            @if (!showAdditionalSetForm)
-            {
-                <button class="btn btn-sm btn-primary" @onclick="BeginAdditionalSet">+ Add Set</button>
-            }
-        </div>
-        <div class="additional-sets-scroll">
-            @if (additionalSets.Count == 0 && !showAdditionalSetForm)
-            {
-                <p class="section-subtitle additional-sets-empty">Record extra work without changing the programmed sets.</p>
-            }
-            @foreach (var set in additionalSets)
-            {
-                @if (editingAdditionalSetId == set.Id)
+                    else
+                    {
+                        <div class="set-card completed-set">
+                            <div class="set-num">@set.Sequence</div>
+                            <div class="set-info">
+                                <div class="set-weight-label">@FormatPlate(set.ActualWeight ?? set.PrescribedWeight) <span class="set-unit">lbs</span></div>
+                                <div class="set-reps-label">× @(set.ActualReps ?? set.PrescribedReps) reps · @GetAdditionalSetTypeLabel(set.AdditionalSetType)</div>
+                                @if (set.Rpe.HasValue || set.Rir.HasValue || !string.IsNullOrWhiteSpace(set.Notes))
+                                {
+                                    <div class="section-subtitle">@(set.Rpe.HasValue ? $"RPE {set.Rpe:0.#}" : "")@(set.Rir.HasValue ? $" · RIR {set.Rir:0.#}" : "")@(string.IsNullOrWhiteSpace(set.Notes) ? "" : $" · {set.Notes}")</div>
+                                }
+                            </div>
+                            <button class="btn btn-sm btn-outline" @onclick="() => BeginAdditionalSetEdit(set)">Edit</button>
+                            <button class="btn btn-sm btn-danger" @onclick="() => DeleteAdditionalSet(set.Id)">✕</button>
+                        </div>
+                    }
+                }
+                @if (showAdditionalSetForm)
                 {
                     <div class="set-card">
-                        <div class="set-num">@set.Sequence</div>
+                        <div class="set-num">@(additionalSets.Count + 1)</div>
                         <div class="set-inputs" style="flex:1;flex-wrap:wrap">
-                            <select class="form-control" @bind="editAdditionalType">
+                            <select class="form-control" @bind="newAdditionalType">
                                 @foreach (var type in Enum.GetValues<AdditionalSetType>()) { <option value="@type">@GetAdditionalSetTypeLabel(type)</option> }
                             </select>
-                            <input class="set-input" type="number" min="0" step="0.5" @bind="editAdditionalWeight" />
-                            <input class="set-input" type="number" min="1" @bind="editAdditionalReps" />
-                            <input class="set-input" type="number" min="0" max="10" step="0.5" placeholder="RPE" @bind="editAdditionalRpe" />
-                            <input class="set-input" type="number" min="0" step="0.5" placeholder="RIR" @bind="editAdditionalRir" />
-                            <input class="form-control" placeholder="Set notes" @bind="editAdditionalNotes" />
+                            <input class="set-input" type="number" min="0" step="0.5" placeholder="Weight" @bind="newAdditionalWeight" />
+                            <input class="set-input" type="number" min="1" placeholder="Reps" @bind="newAdditionalReps" />
+                            <input class="set-input" type="number" min="0" max="10" step="0.5" placeholder="RPE" @bind="newAdditionalRpe" />
+                            <input class="set-input" type="number" min="0" step="0.5" placeholder="RIR" @bind="newAdditionalRir" />
+                            <input class="form-control" placeholder="Set notes" @bind="newAdditionalNotes" />
                         </div>
-                        <button class="btn btn-sm btn-primary" @onclick="() => SaveAdditionalSetEdit(set)">Save</button>
-                        <button class="btn btn-sm btn-outline" @onclick="CancelAdditionalSetEdit">Cancel</button>
+                        <button class="btn btn-sm btn-primary" @onclick="() => SaveAdditionalSet(true)">Save &amp; Add Another</button>
+                        <button class="btn btn-sm btn-success" @onclick="() => SaveAdditionalSet(false)">Save</button>
+                        <button class="btn btn-sm btn-outline" @onclick="CancelAdditionalSet">Done</button>
                     </div>
                 }
-                else
+            </div>
+        </div>
+
+        @* ── e1RM Estimate ──────────────────────────────────────────── *@
+        @if (EstimatedOneRepMax.HasValue)
+        {
+            var topSet = mainSets.LastOrDefault();
+            <div class="exercise-section" style="border-left: 3px solid var(--color-accent)">
+                <div class="flex items-center justify-between metric-card-content">
+                    <span style="font-size:0.75rem;font-weight:700;letter-spacing:0.08em;color:var(--color-text-muted)">ESTIMATED 1RM</span>
+                    <span style="font-size:1.5rem;font-weight:800;color:var(--color-accent)">@EstimatedOneRepMax lbs</span>
+                </div>
+                <div class="metric-card-detail">Based on @topSet!.ActualReps reps at @topSet.ActualWeight lbs (Epley formula)</div>
+            </div>
+        }
+
+        @* ── FSL Sets ───────────────────────────────────────────────── *@
+        @if (fslSets.Count > 0)
+        {
+            <div class="exercise-section">
+                <div class="exercise-section-header">
+                    <div class="exercise-section-title">
+                        First Set Last — @GetLiftDisplayName(workout.MainLiftType)
+                    </div>
+                    <span class="badge badge-muted">5×5</span>
+                </div>
+                @foreach (var set in fslSets)
                 {
-                    <div class="set-card completed-set">
-                        <div class="set-num">@set.Sequence</div>
-                        <div class="set-info">
-                            <div class="set-weight-label">@FormatPlate(set.ActualWeight ?? set.PrescribedWeight) <span class="set-unit">lbs</span></div>
-                            <div class="set-reps-label">× @(set.ActualReps ?? set.PrescribedReps) reps · @GetAdditionalSetTypeLabel(set.AdditionalSetType)</div>
-                            @if (set.Rpe.HasValue || set.Rir.HasValue || !string.IsNullOrWhiteSpace(set.Notes))
-                            {
-                                <div class="section-subtitle">@(set.Rpe.HasValue ? $"RPE {set.Rpe:0.#}" : "")@(set.Rir.HasValue ? $" · RIR {set.Rir:0.#}" : "")@(string.IsNullOrWhiteSpace(set.Notes) ? "" : $" · {set.Notes}")</div>
-                            }
-                        </div>
-                        <button class="btn btn-sm btn-outline" @onclick="() => BeginAdditionalSetEdit(set)">Edit</button>
-                        <button class="btn btn-sm btn-danger" @onclick="() => DeleteAdditionalSet(set.Id)">✕</button>
-                    </div>
+                    @RenderProgrammedSet(set, false)
                 }
-            }
-            @if (showAdditionalSetForm)
+            </div>
+        }
+        @if (bbbSets.Count > 0)
+        {
+            <div class="exercise-section">
+                <div class="exercise-section-header">
+                    <div class="exercise-section-title">
+                        BBB — @BbbMapping.GetBbbLiftName(workout.MainLiftType, workout.Week.Cycle.BbbMode)
+                    </div>
+                    <span class="badge badge-warning">@GetBbbModeLabel(workout.Week.Cycle.BbbMode)</span>
+                </div>
+                @foreach (var set in bbbSets)
+                {
+                    @RenderProgrammedSet(set, false)
+                }
+            </div>
+        }
+
+        @* ── Accessories ──────────────────────────────────── *@
+        <div class="exercise-section">
+            <div class="exercise-section-header">
+                <div class="exercise-section-title">Accessories</div>
+                @if (workout.Status != WorkoutStatus.Completed)
+                {
+                    <button class="btn btn-sm btn-outline" @onclick="() => showAddAccessory = !showAddAccessory">
+                        @(showAddAccessory ? "Cancel" : "+ Add")
+                    </button>
+                }
+            </div>
+
+            @if (showAddAccessory)
             {
-                <div class="set-card">
-                    <div class="set-num">@(additionalSets.Count + 1)</div>
-                    <div class="set-inputs" style="flex:1;flex-wrap:wrap">
-                        <select class="form-control" @bind="newAdditionalType">
-                            @foreach (var type in Enum.GetValues<AdditionalSetType>()) { <option value="@type">@GetAdditionalSetTypeLabel(type)</option> }
+                <div class="add-accessory-form">
+                    <div class="form-group">
+                        <label class="form-label">Accessory Exercise</label>
+                        <select class="form-control" @onchange="OnAccessorySelected">
+                            <option value="">Select an exercise…</option>
+                            <optgroup label="Exercises">
+                                @foreach (var option in exerciseOptions.Where(o => !o.IsCardio))
+                                {
+                                    <option value="@option.Key">@option.Name</option>
+                                }
+                            </optgroup>
+                            <optgroup label="Cardio">
+                                @foreach (var option in exerciseOptions.Where(o => o.IsCardio))
+                                {
+                                    <option value="@option.Key">@option.Name</option>
+                                }
+                            </optgroup>
                         </select>
-                        <input class="set-input" type="number" min="0" step="0.5" placeholder="Weight" @bind="newAdditionalWeight" />
-                        <input class="set-input" type="number" min="1" placeholder="Reps" @bind="newAdditionalReps" />
-                        <input class="set-input" type="number" min="0" max="10" step="0.5" placeholder="RPE" @bind="newAdditionalRpe" />
-                        <input class="set-input" type="number" min="0" step="0.5" placeholder="RIR" @bind="newAdditionalRir" />
-                        <input class="form-control" placeholder="Set notes" @bind="newAdditionalNotes" />
                     </div>
-                    <button class="btn btn-sm btn-primary" @onclick="() => SaveAdditionalSet(true)">Save &amp; Add Another</button>
-                    <button class="btn btn-sm btn-success" @onclick="() => SaveAdditionalSet(false)">Save</button>
-                    <button class="btn btn-sm btn-outline" @onclick="CancelAdditionalSet">Done</button>
-                </div>
-            }
-        </div>
-    </div>
-
-    @* ── e1RM Estimate ──────────────────────────────────────────── *@
-    @if (EstimatedOneRepMax.HasValue)
-    {
-        var topSet = mainSets.LastOrDefault();
-        <div class="exercise-section" style="border-left: 3px solid var(--color-accent)">
-            <div class="flex items-center justify-between metric-card-content">
-                <span style="font-size:0.75rem;font-weight:700;letter-spacing:0.08em;color:var(--color-text-muted)">ESTIMATED 1RM</span>
-                <span style="font-size:1.5rem;font-weight:800;color:var(--color-accent)">@EstimatedOneRepMax lbs</span>
-            </div>
-            <div class="metric-card-detail">Based on @topSet!.ActualReps reps at @topSet.ActualWeight lbs (Epley formula)</div>
-        </div>
-    }
-
-    @* ── FSL Sets ───────────────────────────────────────────────── *@
-    @if (fslSets.Count > 0)
-    {
-        <div class="exercise-section">
-            <div class="exercise-section-header">
-                <div class="exercise-section-title">
-                    First Set Last — @GetLiftDisplayName(workout.MainLiftType)
-                </div>
-                <span class="badge badge-muted">5×5</span>
-            </div>
-            @foreach (var set in fslSets)
-            {
-                <div class="set-card @(set.IsCompleted ? "completed-set" : "")">
-                    <div class="set-num">@set.SetNumber</div>
-                    <div class="set-info">
-                        <div class="set-weight-label">@set.PrescribedWeight <span class="set-unit">lbs</span></div>
-                        <div class="set-reps-label">× @set.PrescribedReps reps</div>
-                        @if (plateMap.TryGetValue(set.PrescribedWeight, out var plates) && plates.Count > 0)
-                        {
-                            <div class="plate-chips-inline">
-                                @foreach (var p in plates)
-                                {
-                                    @for (int i = 0; i < p.CountPerSide; i++)
-                                    {
-                                        <span class="plate-chip-sm @PlateTone.For(p.PlateWeight)">@FormatPlate(p.PlateWeight)</span>
-                                    }
-                                }
-                            </div>
-                        }
+                    @if (suggestedUsage is not null)
+                    {
+                        <p class="text-muted mb-1" style="font-size:var(--text-sm)">Last used@(suggestedUsage.Source is null ? "" : $" in {suggestedUsage.Source}")@(suggestedUsage.LastPerformed is DateTime lastDate ? $" ({lastDate:MMM d})" : ""): @suggestedUsage.Weight lbs · @suggestedUsage.Sets × @suggestedUsage.Reps</p>
+                    }
+                    <div class="acc-inputs-row">
+                        <div class="form-group">
+                            <label class="form-label">Weight</label>
+                            <input type="number" class="form-control" inputmode="numeric" @bind="newAccWeight" step="5" />
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">Reps</label>
+                            <input type="number" class="form-control" inputmode="numeric" @bind="newAccReps" min="1" />
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">Sets</label>
+                            <input type="number" class="form-control" inputmode="numeric" @bind="newAccSets" min="1" />
+                        </div>
                     </div>
-                    <div class="set-inputs">
-                        <input class="set-input" type="number" inputmode="numeric"
-                               value="@(set.ActualWeight ?? set.PrescribedWeight)"
-                               @onchange="e => OnWeightChanged(set, e)" step="5"
-                               disabled="@(workout.Status == WorkoutStatus.Completed)" />
-                        <input class="set-input" type="number" inputmode="numeric"
-                               value="@(set.ActualReps ?? set.PrescribedReps)"
-                               @onchange="e => OnRepsChanged(set, e)" min="0"
-                               disabled="@(workout.Status == WorkoutStatus.Completed)" />
+                    <div class="form-group">
+                        <label class="form-label" for="new-accessory-notes">Notes</label>
+                        <textarea id="new-accessory-notes" class="form-control" rows="2" @bind="newAccNotes"
+                                  placeholder="Optional notes for this accessory"></textarea>
                     </div>
-                    <button class="check-btn @(set.IsCompleted ? "checked" : "")"
-                            @onclick="() => ToggleSet(set)"
-                            disabled="@(workout.Status == WorkoutStatus.Completed)">
-                        @(set.IsCompleted ? "✓" : "")
+                    <button class="btn btn-primary btn-full" @onclick="AddAccessory"
+                            disabled="@(selectedExerciseKey is null)">
+                        Add to Workout
                     </button>
                 </div>
             }
-        </div>
-    }
-    @if (bbbSets.Count > 0)
-    {
-        <div class="exercise-section">
-            <div class="exercise-section-header">
-                <div class="exercise-section-title">
-                    BBB — @BbbMapping.GetBbbLiftName(workout.MainLiftType, workout.Week.Cycle.BbbMode)
-                </div>
-                <span class="badge badge-warning">@GetBbbModeLabel(workout.Week.Cycle.BbbMode)</span>
-            </div>
-            @foreach (var set in bbbSets)
+
+            @if (workout.WorkoutAccessories.Count == 0 && !showAddAccessory)
             {
-                <div class="set-card @(set.IsCompleted ? "completed-set" : "")">
-                    <div class="set-num">@set.SetNumber</div>
-                    <div class="set-info">
-                        <div class="set-weight-label">@set.PrescribedWeight <span class="set-unit">lbs</span></div>
-                        <div class="set-reps-label">× @set.PrescribedReps reps</div>
-                        @if (plateMap.TryGetValue(set.PrescribedWeight, out var plates) && plates.Count > 0)
-                        {
-                            <div class="plate-chips-inline">
-                                @foreach (var p in plates)
-                                {
-                                    @for (int i = 0; i < p.CountPerSide; i++)
-                                    {
-                                        <span class="plate-chip-sm @PlateTone.For(p.PlateWeight)">@FormatPlate(p.PlateWeight)</span>
-                                    }
-                                }
-                            </div>
-                        }
-                    </div>
-                    <div class="set-inputs">
-                        <input class="set-input" type="number" inputmode="numeric"
-                               value="@(set.ActualWeight ?? set.PrescribedWeight)"
-                               @onchange="e => OnWeightChanged(set, e)" step="5"
-                               disabled="@(workout.Status == WorkoutStatus.Completed)" />
-                        <input class="set-input" type="number" inputmode="numeric"
-                               value="@(set.ActualReps ?? set.PrescribedReps)"
-                               @onchange="e => OnRepsChanged(set, e)" min="0"
-                               disabled="@(workout.Status == WorkoutStatus.Completed)" />
-                    </div>
-                    <button class="check-btn @(set.IsCompleted ? "checked" : "")"
-                            @onclick="() => ToggleSet(set)"
-                            disabled="@(workout.Status == WorkoutStatus.Completed)">
-                        @(set.IsCompleted ? "✓" : "")
-                    </button>
-                </div>
+                <div class="acc-empty">No accessories added yet.</div>
             }
-        </div>
-    }
-
-    @* ── Accessories ──────────────────────────────────── *@
-    <div class="exercise-section">
-        <div class="exercise-section-header">
-            <div class="exercise-section-title">Accessories</div>
-            @if (workout.Status != WorkoutStatus.Completed)
+            else
             {
-                <button class="btn btn-sm btn-outline" @onclick="() => showAddAccessory = !showAddAccessory">
-                    @(showAddAccessory ? "Cancel" : "+ Add")
-                </button>
-            }
-        </div>
-
-        @if (showAddAccessory)
-        {
-            <div class="add-accessory-form">
-                <div class="form-group">
-                    <label class="form-label">Accessory Exercise</label>
-                    <select class="form-control" @onchange="OnAccessorySelected">
-                        <option value="">Select an exercise…</option>
-                        <optgroup label="Exercises">
-                            @foreach (var option in exerciseOptions.Where(o => !o.IsCardio))
+                <div class="accessories-scroll">
+                    @foreach (var wa in workout.WorkoutAccessories)
+                    {
+                        <div class="accessory-card @(wa.IsCompleted ? "completed-acc" : "")">
+                            <div class="accessory-name">@wa.Accessory.Name</div>
+                            @if (editingAccessoryId == wa.Id)
                             {
-                                <option value="@option.Key">@option.Name</option>
-                            }
-                        </optgroup>
-                        <optgroup label="Cardio">
-                            @foreach (var option in exerciseOptions.Where(o => o.IsCardio))
-                            {
-                                <option value="@option.Key">@option.Name</option>
-                            }
-                        </optgroup>
-                    </select>
-                </div>
-                @if (suggestedUsage is not null)
-                {
-                    <p class="text-muted mb-1" style="font-size:var(--text-sm)">Last used@(suggestedUsage.Source is null ? "" : $" in {suggestedUsage.Source}")@(suggestedUsage.LastPerformed is DateTime lastDate ? $" ({lastDate:MMM d})" : ""): @suggestedUsage.Weight lbs · @suggestedUsage.Sets × @suggestedUsage.Reps</p>
-                }
-                <div class="acc-inputs-row">
-                    <div class="form-group">
-                        <label class="form-label">Weight</label>
-                        <input type="number" class="form-control" inputmode="numeric" @bind="newAccWeight" step="5" />
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label">Reps</label>
-                        <input type="number" class="form-control" inputmode="numeric" @bind="newAccReps" min="1" />
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label">Sets</label>
-                        <input type="number" class="form-control" inputmode="numeric" @bind="newAccSets" min="1" />
-                    </div>
-                </div>
-                <div class="form-group">
-                    <label class="form-label" for="new-accessory-notes">Notes</label>
-                    <textarea id="new-accessory-notes" class="form-control" rows="2" @bind="newAccNotes"
-                              placeholder="Optional notes for this accessory"></textarea>
-                </div>
-                <button class="btn btn-primary btn-full" @onclick="AddAccessory"
-                        disabled="@(selectedExerciseKey is null)">
-                    Add to Workout
-                </button>
-            </div>
-        }
-
-        @if (workout.WorkoutAccessories.Count == 0 && !showAddAccessory)
-        {
-            <div class="acc-empty">No accessories added yet.</div>
-        }
-        else
-        {
-            <div class="accessories-scroll">
-                @foreach (var wa in workout.WorkoutAccessories)
-                {
-                    <div class="accessory-card @(wa.IsCompleted ? "completed-acc" : "")">
-                        <div class="accessory-name">@wa.Accessory.Name</div>
-                        @if (editingAccessoryId == wa.Id)
-                        {
-                            <div class="accessory-edit-form">
-                                <input type="number" class="form-control form-control-sm" inputmode="numeric"
-                                       @bind="editAccessoryWeight" min="0" step="5" aria-label="Accessory weight" />
-                                <input type="number" class="form-control form-control-sm" inputmode="numeric"
-                                       @bind="editAccessoryReps" min="1" aria-label="Accessory reps" />
-                                <input type="number" class="form-control form-control-sm" inputmode="numeric"
-                                       @bind="editAccessorySets" min="1" aria-label="Accessory sets" />
-                                <textarea class="form-control form-control-sm accessory-notes-input" rows="2"
-                                          @bind="editAccessoryNotes" aria-label="Accessory notes"
-                                          placeholder="Optional notes"></textarea>
-                                <div class="accessory-edit-actions">
-                                    <button class="btn btn-sm btn-primary" @onclick="() => SaveAccessoryEdit(wa)">Save</button>
-                                    <button class="btn btn-sm btn-outline" @onclick="CancelAccessoryEdit">Cancel</button>
+                                <div class="accessory-edit-form">
+                                    <input type="number" class="form-control form-control-sm" inputmode="numeric"
+                                           @bind="editAccessoryWeight" min="0" step="5" aria-label="Accessory weight" />
+                                    <input type="number" class="form-control form-control-sm" inputmode="numeric"
+                                           @bind="editAccessoryReps" min="1" aria-label="Accessory reps" />
+                                    <input type="number" class="form-control form-control-sm" inputmode="numeric"
+                                           @bind="editAccessorySets" min="1" aria-label="Accessory sets" />
+                                    <textarea class="form-control form-control-sm accessory-notes-input" rows="2"
+                                              @bind="editAccessoryNotes" aria-label="Accessory notes"
+                                              placeholder="Optional notes"></textarea>
+                                    <div class="accessory-edit-actions">
+                                        <button class="btn btn-sm btn-primary" @onclick="() => SaveAccessoryEdit(wa)">Save</button>
+                                        <button class="btn btn-sm btn-outline" @onclick="CancelAccessoryEdit">Cancel</button>
+                                    </div>
                                 </div>
-                            </div>
-                        }
-                        else
-                        {
-                            <div class="accessory-scheme">@wa.Sets × @wa.Reps reps · @wa.Weight lbs</div>
-                            @if (!string.IsNullOrWhiteSpace(wa.Notes))
-                            {
-                                <div class="accessory-notes">@wa.Notes</div>
                             }
-                            <div class="acc-card-actions">
-                                <button class="check-btn @(wa.IsCompleted ? "checked" : "")" style="width:40px;height:40px;"
-                                        @onclick="() => ToggleAccessory(wa)"
-                                        disabled="@(workout.Status == WorkoutStatus.Completed)">
-                                    @(wa.IsCompleted ? "✓" : "")
-                                </button>
-                                @if (workout.Status != WorkoutStatus.Completed)
+                            else
+                            {
+                                <div class="accessory-scheme">@wa.Sets × @wa.Reps reps · @wa.Weight lbs</div>
+                                @if (!string.IsNullOrWhiteSpace(wa.Notes))
                                 {
-                                    <button class="btn btn-sm btn-outline" style="height:40px;padding:0 var(--space-3);"
-                                            @onclick="() => BeginEditAccessory(wa)">Edit</button>
-                                    <button class="btn btn-sm btn-danger" style="width:40px;height:40px;padding:0;"
-                                            @onclick="() => RemoveAccessory(wa.Id)">✕</button>
+                                    <div class="accessory-notes">@wa.Notes</div>
                                 }
-                            </div>
-                        }
-                    </div>
-                }
-            </div>
-        }
-    </div>
+                                <div class="acc-card-actions">
+                                    <button class="check-btn @(wa.IsCompleted ? "checked" : "")" style="width:40px;height:40px;"
+                                            @onclick="() => ToggleAccessory(wa)"
+                                            disabled="@(workout.Status == WorkoutStatus.Completed)">
+                                        @(wa.IsCompleted ? "✓" : "")
+                                    </button>
+                                    @if (workout.Status != WorkoutStatus.Completed)
+                                    {
+                                        <button class="btn btn-sm btn-outline" style="height:40px;padding:0 var(--space-3);"
+                                                @onclick="() => BeginEditAccessory(wa)">Edit</button>
+                                        <button class="btn btn-sm btn-danger" style="width:40px;height:40px;padding:0;"
+                                                @onclick="() => RemoveAccessory(wa.Id)">✕</button>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+        </div>
 
-    @* ── Sticky Finish / Complete Button ───────────────── *@
+    }
+
+    @* ── Finish workout ───────────────── *@
     @if (workout.Status == WorkoutStatus.InProgress)
     {
-        <div class="sticky-action workout-finish-action">
-            <button class="btn btn-success btn-full btn-lg" @onclick="CompleteWorkout">
+        <div class="workout-finish-action">
+            <button class="btn @(SetsTotal > 0 && SetsDone == SetsTotal ? "btn-success" : "btn-outline") btn-full btn-lg" @onclick="CompleteWorkout">
                 ✓ Finish Workout
             </button>
         </div>
@@ -658,10 +525,9 @@ else
     }
     }
     private int SetsPct   => SetsTotal > 0 ? (int)(SetsDone * 100.0 / SetsTotal) : 0;
-    private Dictionary<double, List<PlateLoadingResult>> plateMap = [];
     private Dictionary<int, double> previousCycleMainSetWeights = [];
 
-    private (string Text, bool Positive)? GetProgressBlurb(WorkoutSet set)
+    private string? GetProgressBlurb(WorkoutSet set)
     {
         if (workout is null) return null;
         if (!previousCycleMainSetWeights.TryGetValue(set.SetNumber, out var prevWeight)) return null;
@@ -670,9 +536,9 @@ else
         var prevCycleNumber = workout.Week.Cycle.CycleNumber - 1;
         return diff switch
         {
-            > 0 => ($"+{diff:0.#} lbs over Cycle {prevCycleNumber}", true),
-            < 0 => ($"{Math.Abs(diff):0.#} lbs under Cycle {prevCycleNumber}", false),
-            _   => ($"Same as Cycle {prevCycleNumber}", false)
+            > 0 => $"+{diff:0.#} lb over Cycle {prevCycleNumber}",
+            < 0 => $"{Math.Abs(diff):0.#} lb under Cycle {prevCycleNumber}",
+            _   => $"Same as Cycle {prevCycleNumber}"
         };
     }
 
@@ -720,12 +586,6 @@ else
             bbbSets     = workout.Sets.Where(s => s.SetType == SetType.Bbb).OrderBy(s => s.SetNumber).ToList();
             fslSets     = workout.Sets.Where(s => s.SetType == SetType.Fsl).OrderBy(s => s.SetNumber).ToList();
             additionalSets = workout.Sets.Where(s => s.IsAdditional).OrderBy(s => s.Sequence).ToList();
-
-            var allWeights = warmupSets.Concat(mainSets).Concat(bbbSets)
-                .Select(s => s.PrescribedWeight).Distinct();
-            plateMap = [];
-            foreach (var w in allWeights)
-                plateMap[w] = await PlateCalc.CalculatePlates(w, CurrentBarWeight);
 
             previousCycleMainSetWeights = await WorkoutService.GetPreviousCycleMainSetWeightsAsync(WorkoutId);
         }
@@ -869,6 +729,7 @@ else
     }
 
     private bool confirmSkip;
+    private bool showWorkoutPlan;
 
     private async Task SkipWorkout()
     {
@@ -878,39 +739,46 @@ else
         await LoadWorkout();
     }
 
-    private async Task OnWeightChanged(WorkoutSet set, ChangeEventArgs e)
+    private WorkoutSet? NextProgrammedSet => warmupSets.Concat(mainSets).Concat(fslSets).Concat(bbbSets)
+        .FirstOrDefault(set => !set.IsCompleted);
+
+    private RenderFragment RenderProgrammedSet(WorkoutSet set, bool focus)
     {
-        if (double.TryParse(e.Value?.ToString(), out var weight))
+        var readOnly = workout!.Status == WorkoutStatus.Completed;
+        var isAmrap = set.SetType == SetType.Main && !workout.Week.Cycle.IsFivesPro
+            && set.SetNumber == mainSets.Count && workout.Week.WeekNumber != WeekNumber.Week4;
+        var section = set.SetType switch
         {
-            set.ActualWeight = weight;
-            await WorkoutService.UpdateSetAsync(set.Id, set.ActualWeight, set.ActualReps, set.IsCompleted);
-            await AutoStartIfNeeded();
-        }
+            SetType.Warmup => "Warmup",
+            SetType.Fsl => "First Set Last",
+            SetType.Bbb => "BBB",
+            _ => "Main lift"
+        };
+        var name = set.SetType == SetType.Bbb
+            ? BbbMapping.GetBbbLiftName(workout.MainLiftType, workout.Week.Cycle.BbbMode)
+            : GetLiftDisplayName(workout.MainLiftType);
+        var label = focus ? $"{section} · Set {set.SetNumber}" : $"Set {set.SetNumber}";
+        var target = $"Target {set.PrescribedReps}{(isAmrap ? "+" : "")} reps";
+        var weight = set.ActualWeight ?? set.PrescribedWeight;
+        var comparison = set.SetType == SetType.Main ? GetProgressBlurb(set) : null;
+
+        return @<WorkoutSetLogger @key="set.Id" SetLabel="@label" ExerciseName="@(focus ? name : null)"
+                                 Target="@target" Weight="@(readOnly ? set.ActualWeight : weight)"
+                                 Reps="@(readOnly ? set.ActualReps : set.ActualReps ?? set.PrescribedReps)"
+                                 Comparison="@comparison" BarWeight="@CurrentBarWeight" Focus="@focus"
+                                 RequireWeight="true" IsLogged="@set.IsCompleted" ReadOnly="@readOnly"
+                                 OnSave="entry => SaveProgrammedSet(set, entry)" />;
     }
 
-    private async Task OnRepsChanged(WorkoutSet set, ChangeEventArgs e)
+    private async Task SaveProgrammedSet(WorkoutSet set, WorkoutSetLogger.Entry entry)
     {
-        if (int.TryParse(e.Value?.ToString(), out var reps))
-        {
-            set.ActualReps = reps;
-            await WorkoutService.UpdateSetAsync(set.Id, set.ActualWeight, set.ActualReps, set.IsCompleted);
-            await AutoStartIfNeeded();
-        }
-    }
-
-    private async Task ToggleSet(WorkoutSet set)
-    {
-        var wasCompleted = set.IsCompleted;
-        set.IsCompleted = !set.IsCompleted;
-        if (set.IsCompleted)
-        {
-            set.ActualWeight ??= set.PrescribedWeight;
-            set.ActualReps   ??= set.PrescribedReps;
-        }
-        await WorkoutService.UpdateSetAsync(set.Id, set.ActualWeight, set.ActualReps, set.IsCompleted);
+        var startTimer = !set.IsCompleted && entry.IsLogged;
+        await WorkoutService.UpdateSetAsync(set.Id, entry.Weight, entry.Reps, entry.IsLogged);
+        set.ActualWeight = entry.Weight;
+        set.ActualReps = entry.Reps;
+        set.IsCompleted = entry.IsLogged;
         await AutoStartIfNeeded();
-        if (!wasCompleted && set.IsCompleted)
-            StartRestTimer();
+        if (startTimer) StartRestTimer();
     }
 
     private void StartRestTimer()
@@ -945,7 +813,6 @@ else
         restRemaining = 0;
     }
 
-    private static string FormatRest(int seconds) => $"{seconds / 60}:{seconds % 60:D2}";
 
     public ValueTask DisposeAsync()
     {
