@@ -40,6 +40,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
     // ── PPL ──────────────────────────────────────────────────────────────────
     public DbSet<PplProgram> PplPrograms => Set<PplProgram>();
     public DbSet<PplDayTemplate> PplDayTemplates => Set<PplDayTemplate>();
+    public DbSet<PplWorkoutReminder> PplWorkoutReminders => Set<PplWorkoutReminder>();
+    public DbSet<WorkoutPushDevice> WorkoutPushDevices => Set<WorkoutPushDevice>();
+    public DbSet<WorkoutPushKey> WorkoutPushKeys => Set<WorkoutPushKey>();
     public DbSet<PplExerciseSlot> PplExerciseSlots => Set<PplExerciseSlot>();
     public DbSet<ExerciseDefinition> ExerciseDefinitions => Set<ExerciseDefinition>();
     public DbSet<ExerciseHelpVideoOverride> ExerciseHelpVideoOverrides => Set<ExerciseHelpVideoOverride>();
@@ -187,6 +190,22 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
                   .HasForeignKey(w => w.PplProgramId)
                   .OnDelete(DeleteBehavior.Cascade);
         });
+
+        modelBuilder.Entity<PplWorkoutReminder>(entity =>
+        {
+            entity.HasKey(reminder => reminder.DayTemplateId);
+            entity.HasOne(reminder => reminder.DayTemplate).WithOne()
+                .HasForeignKey<PplWorkoutReminder>(reminder => reminder.DayTemplateId);
+            entity.HasIndex(reminder => reminder.OccurrenceId).IsUnique();
+        });
+
+        modelBuilder.Entity<WorkoutPushDevice>(entity =>
+        {
+            entity.HasIndex(device => device.Endpoint).IsUnique();
+            entity.HasOne(device => device.User).WithMany().HasForeignKey(device => device.UserId);
+        });
+
+        modelBuilder.Entity<WorkoutPushKey>().Property(key => key.Id).ValueGeneratedNever();
 
         modelBuilder.Entity<PplDayTemplate>(entity =>
         {

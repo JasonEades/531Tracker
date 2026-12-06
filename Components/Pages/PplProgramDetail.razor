@@ -55,6 +55,7 @@ else
                     <button class="btn btn-outline btn-sm" @onclick="EndProgram" disabled="@busy"
                             title="Finish this program; logged sessions and history are kept">End Program</button>
                 }
+                <a class="btn btn-outline btn-sm" href="@($"/ppl/{ProgramId}/schedule")">Schedule &amp; Reminders</a>
                 <button class="btn btn-outline btn-sm" @onclick="() => Configure(plan.WeekNumber)">Configure Workouts</button>
                 <button class="btn btn-sm" style="color:var(--color-danger);background:var(--color-danger-dim);"
                         @onclick="DeleteProgram" disabled="@busy">Delete</button>

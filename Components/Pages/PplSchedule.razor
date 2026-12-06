@@ -1,0 +1,314 @@
+@page "/ppl/{ProgramId:int}/schedule"
+@attribute [Authorize]
+@rendermode InteractiveServer
+@implements IAsyncDisposable
+@inject PplReminderService Reminders
+@inject WorkoutPushService Push
+@inject IJSRuntime JS
+@inject ILogger<PplSchedule> Logger
+
+<PageTitle>Schedule &amp; Reminders — Jason's Garage Lab</PageTitle>
+
+<div class="ppl-setup">
+    <div class="setup-header">
+        <a class="btn btn-ghost btn-sm back-btn" href="@($"/ppl/{ProgramId}")">← Program</a>
+        <h1>Schedule &amp; Reminders</h1>
+        @if (schedule is not null)
+        {
+            <p class="setup-sub">@schedule.ProgramName</p>
+        }
+    </div>
+
+    @if (loading)
+    {
+        <div class="loading"><div class="spinner"></div></div>
+    }
+    else if (schedule is null)
+    {
+        <div class="alert alert-danger">Training program not found.</div>
+    }
+    else
+    {
+        <section class="setup-card" aria-labelledby="weekly-schedule">
+            <h2 id="weekly-schedule">Weekly schedule</h2>
+            @if (!schedule.IsActive)
+            {
+                <p class="alert alert-info">Reminders run while this program is active.</p>
+            }
+            <div class="form-group schedule-zone">
+                <label class="form-label" for="schedule-zone">Time zone</label>
+                <input id="schedule-zone" class="form-control" list="schedule-zones" @bind="timeZoneId" />
+                <datalist id="schedule-zones">
+                    @foreach (var zone in TimeZones)
+                    {
+                        <option value="@zone"></option>
+                    }
+                </datalist>
+            </div>
+
+            @foreach (var day in days)
+            {
+                <div class="schedule-row" @key="day.Id">
+                    <strong class="schedule-name">@day.Name</strong>
+                    <div class="form-group">
+                        <label class="form-label" for="weekday-@day.Id">Day</label>
+                        <select class="form-control" id="weekday-@day.Id" @bind="day.Day">
+                            <option value="">Unscheduled</option>
+                            @foreach (var weekday in Weekdays)
+                            {
+                                <option value="@weekday">@weekday</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="reminder-time-@day.Id">First reminder</label>
+                        <input class="form-control" id="reminder-time-@day.Id" type="time" @bind="day.Time" disabled="@(day.Day is null)" />
+                    </div>
+                </div>
+            }
+
+            <button type="button" class="btn btn-primary" disabled="@busy" @onclick="SaveSchedule">Save schedule</button>
+            @if (scheduleMessage is not null)
+            {
+                <p class="schedule-feedback" role="status">@scheduleMessage</p>
+            }
+        </section>
+
+        <section class="setup-card mt-3" aria-labelledby="push-reminders">
+            <h2 id="push-reminders">Push reminders</h2>
+            <p>Each scheduled workout can send up to three hourly reminders that day. Dismiss stops them for today. Keep reminding raises the limit to five.</p>
+            @if (deviceEndpoint is not null)
+            {
+                <div class="schedule-device">
+                    <span>Enabled on this device</span>
+                    <button type="button" class="btn btn-outline btn-sm" disabled="@deviceBusy" @onclick="DisablePush">Turn off</button>
+                </div>
+            }
+            <div hidden="@(!allowEnable || deviceEndpoint is not null)">
+                <button type="button" class="btn btn-outline" @ref="enableButton">Enable on this device</button>
+            </div>
+            @if (pushMessage is not null)
+            {
+                <p class="schedule-feedback" role="status">@pushMessage</p>
+            }
+            @if (schedule.IsActive && schedule.Days.Any(day => day.IsToday))
+            {
+                <h3>Today's reminders</h3>
+                @foreach (var day in schedule.Days.Where(day => day.IsToday))
+                {
+                    <div class="schedule-today" @key="day.Id">
+                        <div>
+                            <strong>@day.Name</strong>
+                            <div class="text-muted">@ReminderStatus(day)</div>
+                        </div>
+                        @if (!day.Dismissed && day.SentCount < PplWorkoutReminder.MaxCount)
+                        {
+                            <div class="flex gap-1 schedule-today-actions">
+                                <button type="button" class="btn btn-outline btn-sm" disabled="@busy"
+                                        @onclick="() => ChangeToday(day.Id, false)">Dismiss today</button>
+                                @if (!day.KeepReminding)
+                                {
+                                    <button type="button" class="btn btn-outline btn-sm" disabled="@busy"
+                                            @onclick="() => ChangeToday(day.Id, true)">Keep reminding</button>
+                                }
+                            </div>
+                        }
+                    </div>
+                }
+                @if (actionMessage is not null)
+                {
+                    <p class="schedule-feedback" role="status">@actionMessage</p>
+                }
+            }
+        </section>
+    }
+</div>
+
+@code {
+    [Parameter] public int ProgramId { get; set; }
+
+    private static readonly DayOfWeek[] Weekdays =
+        [DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday, DayOfWeek.Saturday, DayOfWeek.Sunday];
+    private static readonly string[] TimeZones = TimeZoneInfo.GetSystemTimeZones()
+        .Select(zone => TimeZoneInfo.TryConvertWindowsIdToIanaId(zone.Id, out var iana) ? iana : zone.Id)
+        .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+
+    private PplReminderSchedule? schedule;
+    private List<ScheduleDraft> days = [];
+    private string timeZoneId = "UTC";
+    private bool loading = true;
+    private bool busy;
+    private bool deviceBusy;
+    private string? scheduleMessage;
+    private string? actionMessage;
+    private string? pushMessage;
+    private string? deviceEndpoint;
+    private bool allowEnable;
+    private bool deviceSetupStarted;
+    private ElementReference enableButton;
+    private IJSObjectReference? module;
+    private DotNetObjectReference<PplSchedule>? callback;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        schedule = await Reminders.GetAsync(ProgramId);
+        timeZoneId = schedule?.TimeZoneId ?? "UTC";
+        days = schedule?.Days.Select(day => new ScheduleDraft(day.Id, day.Name, day.Day, day.Time)).ToList() ?? [];
+        loading = false;
+        actionMessage = null;
+        scheduleMessage = null;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (schedule is null || deviceSetupStarted) return;
+        deviceSetupStarted = true;
+
+        try
+        {
+            module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/workout-reminders.js");
+            if (schedule.TimeZoneId is null && timeZoneId == "UTC")
+            {
+                var browserZone = await module.InvokeAsync<string>("getTimeZone");
+                if (TimeZoneInfo.TryFindSystemTimeZoneById(browserZone, out _)) timeZoneId = browserZone;
+            }
+
+            var device = await module.InvokeAsync<DeviceState>("preparePush");
+            if (!device.Supported)
+                pushMessage = "Push is unavailable in this browser. On iPhone or iPad, add the app to your Home Screen and open it there.";
+            else if (device.Permission == "denied")
+                pushMessage = "Allow notifications in your browser's site settings, then reload this page.";
+            else
+            {
+                if (device.Endpoint is not null && await Push.IsEnabledAsync(device.Endpoint)) deviceEndpoint = device.Endpoint;
+                callback = DotNetObjectReference.Create(this);
+                await module.InvokeVoidAsync("bindEnableButton", enableButton, await Push.GetPublicKeyAsync(), callback);
+                allowEnable = true;
+            }
+        }
+        catch (JSDisconnectedException)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning("Workout push setup failed ({ErrorType}).", ex.GetType().Name);
+            pushMessage = "Push setup failed. Reload this page to try again.";
+        }
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task SaveSchedule()
+    {
+        busy = true;
+        try
+        {
+            timeZoneId = timeZoneId.Trim();
+            await Reminders.SaveAsync(ProgramId, timeZoneId,
+                days.Select(day => new PplReminderEdit(day.Id, day.Day, day.Time)).ToList());
+            schedule = await Reminders.GetAsync(ProgramId);
+            scheduleMessage = "Schedule saved.";
+            actionMessage = null;
+        }
+        catch (InvalidOperationException ex)
+        {
+            scheduleMessage = ex.Message;
+        }
+        catch (Microsoft.EntityFrameworkCore.DbUpdateException)
+        {
+            scheduleMessage = "The schedule could not be saved. Try again.";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task ChangeToday(int dayId, bool keepReminding)
+    {
+        busy = true;
+        try
+        {
+            var changed = await Reminders.ChangeTodayAsync(dayId, keepReminding);
+            schedule = await Reminders.GetAsync(ProgramId);
+            actionMessage = changed ? null : "This reminder is no longer scheduled for today.";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    [JSInvokable]
+    public async Task EnablePush(WorkoutPushRegistration registration)
+    {
+        await Push.EnableAsync(registration);
+        deviceEndpoint = registration.Endpoint;
+        pushMessage = null;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task PushPermissionDeclined(string permission)
+    {
+        if (permission == "denied") allowEnable = false;
+        pushMessage = permission == "denied"
+            ? "Allow notifications in your browser's site settings, then reload this page."
+            : "Enable notifications when your browser asks to receive workout reminders.";
+        return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task PushSetupFailed()
+    {
+        pushMessage = "This device could not be enabled. Try again.";
+        return InvokeAsync(StateHasChanged);
+    }
+
+    private async Task DisablePush()
+    {
+        if (deviceEndpoint is not { } endpoint || module is null) return;
+        deviceBusy = true;
+        try
+        {
+            await Push.DisableAsync(endpoint);
+            deviceEndpoint = null;
+            pushMessage = null;
+            await module.InvokeVoidAsync("unsubscribe", endpoint);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning("Disabling workout push failed ({ErrorType}).", ex.GetType().Name);
+            if (deviceEndpoint is not null) pushMessage = "This device could not be turned off. Try again.";
+        }
+        finally
+        {
+            deviceBusy = false;
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        callback?.Dispose();
+        if (module is null) return;
+        try
+        {
+            if (callback is not null) await module.InvokeVoidAsync("unbindEnableButton", enableButton);
+            await module.DisposeAsync();
+        }
+        catch (JSDisconnectedException) { }
+    }
+
+    private static string ReminderStatus(PplReminderDay day) => day.Dismissed ? "Dismissed for today" :
+        $"{day.SentCount} of {(day.KeepReminding ? PplWorkoutReminder.MaxCount : PplWorkoutReminder.DefaultCount)} sent";
+
+    private sealed class ScheduleDraft(int id, string name, DayOfWeek? day, TimeOnly time)
+    {
+        public int Id { get; } = id;
+        public string Name { get; } = name;
+        public DayOfWeek? Day { get; set; } = day;
+        public TimeOnly Time { get; set; } = time;
+    }
+
+    private sealed record DeviceState(bool Supported, string? Permission, string? Endpoint);
+}

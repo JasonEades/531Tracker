@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using MudBlazor.Services;
 using Npgsql.EntityFrameworkCore.PostgreSQL;
 using System.Security.Claims;
@@ -64,7 +65,9 @@ void ConfigureDatabase(DbContextOptionsBuilder options)
             ?? $"Data Source={dbPath}";
         if (sqliteConnection == "Data Source=fivethreeone.db")
             sqliteConnection = $"Data Source={dbPath}";
-        options.UseSqlite(sqliteConnection);
+        // The shared migration snapshot is scaffolded against PostgreSQL.
+        options.UseSqlite(sqliteConnection)
+            .ConfigureWarnings(warnings => warnings.Ignore(RelationalEventId.PendingModelChangesWarning));
     }
 }
 
@@ -250,6 +253,14 @@ builder.Services.AddScoped<IAccessoryService, AccessoryService>();
 builder.Services.AddScoped<ILiftService, LiftService>();
 builder.Services.AddScoped<IPlateCalculatorService, PlateCalculatorService>();
 builder.Services.AddScoped<IPplProgramService, PplProgramService>();
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddScoped<PplReminderService>();
+builder.Services.AddScoped<WorkoutPushService>();
+builder.Services.AddScoped<PplReminderDispatcher>();
+builder.Services.AddHostedService<PplReminderHostedService>();
+builder.Services.AddHttpClient(PplReminderDispatcher.PushClientName, client => client.Timeout = TimeSpan.FromSeconds(10))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+    .RemoveAllLoggers();
 builder.Services.AddScoped<IPplSessionService, PplSessionService>();
 builder.Services.AddScoped<IPplProgressionService, PplProgressionService>();
 builder.Services.AddScoped<IPplExerciseSwapService, PplExerciseSwapService>();
@@ -337,6 +348,15 @@ app.MapGet("/sitemap.xml", async (
 });
 
 app.MapStaticAssets();
+app.MapPost("/api/workout-reminders/action", async (WorkoutPushAction request, PplReminderService reminders, CancellationToken cancellationToken) =>
+{
+    // The random occurrence ID is delivered only in the encrypted push and expires with the local workout day.
+    if (request.OccurrenceId == Guid.Empty || request.Action is not ("dismiss" or "keep"))
+        return Results.BadRequest("Invalid workout reminder action.");
+
+    return await reminders.ChangeFromPushAsync(request.OccurrenceId, request.Action == "keep", cancellationToken)
+        ? Results.NoContent() : Results.NotFound("This workout reminder has expired.");
+}).AllowAnonymous();
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();
 

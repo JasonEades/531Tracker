@@ -2035,6 +2035,52 @@ namespace FiveThreeOneTracker.Migrations
                     b.ToTable("PplWeeks");
                 });
 
+            modelBuilder.Entity("FiveThreeOneTracker.Models.PplWorkoutReminder", b =>
+                {
+                    b.Property<int>("DayTemplateId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("Day")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("Dismissed")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("KeepReminding")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("LastSentUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("OccurrenceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateOnly?>("ReminderDate")
+                        .HasColumnType("date");
+
+                    b.Property<int>("SentCount")
+                        .HasColumnType("integer");
+
+                    b.Property<TimeOnly>("Time")
+                        .HasColumnType("time without time zone");
+
+                    b.Property<string>("TimeZoneId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<Guid>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid");
+
+                    b.HasKey("DayTemplateId");
+
+                    b.HasIndex("OccurrenceId")
+                        .IsUnique();
+
+                    b.ToTable("PplWorkoutReminders");
+                });
+
             modelBuilder.Entity("FiveThreeOneTracker.Models.ProgressPhoto", b =>
                 {
                     b.Property<int>("Id")
@@ -2350,6 +2396,61 @@ namespace FiveThreeOneTracker.Migrations
                     b.HasIndex("WorkoutId");
 
                     b.ToTable("WorkoutAccessories");
+                });
+
+            modelBuilder.Entity("FiveThreeOneTracker.Models.WorkoutPushDevice", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("AuthSecret")
+                        .IsRequired()
+                        .HasMaxLength(22)
+                        .HasColumnType("character varying(22)");
+
+                    b.Property<string>("Endpoint")
+                        .IsRequired()
+                        .HasMaxLength(2048)
+                        .HasColumnType("character varying(2048)");
+
+                    b.Property<string>("PublicKey")
+                        .IsRequired()
+                        .HasMaxLength(87)
+                        .HasColumnType("character varying(87)");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Endpoint")
+                        .IsUnique();
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("WorkoutPushDevices");
+                });
+
+            modelBuilder.Entity("FiveThreeOneTracker.Models.WorkoutPushKey", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ProtectedPrivateKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("PublicKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("WorkoutPushKeys");
                 });
 
             modelBuilder.Entity("FiveThreeOneTracker.Models.WorkoutSet", b =>
@@ -2856,6 +2957,17 @@ namespace FiveThreeOneTracker.Migrations
                     b.Navigation("Program");
                 });
 
+            modelBuilder.Entity("FiveThreeOneTracker.Models.PplWorkoutReminder", b =>
+                {
+                    b.HasOne("FiveThreeOneTracker.Models.PplDayTemplate", "DayTemplate")
+                        .WithOne()
+                        .HasForeignKey("FiveThreeOneTracker.Models.PplWorkoutReminder", "DayTemplateId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("DayTemplate");
+                });
+
             modelBuilder.Entity("FiveThreeOneTracker.Models.ProgressPhoto", b =>
                 {
                     b.HasOne("FiveThreeOneTracker.Models.ApplicationUser", "User")
@@ -2924,6 +3036,17 @@ namespace FiveThreeOneTracker.Migrations
                     b.Navigation("Accessory");
 
                     b.Navigation("Workout");
+                });
+
+            modelBuilder.Entity("FiveThreeOneTracker.Models.WorkoutPushDevice", b =>
+                {
+                    b.HasOne("FiveThreeOneTracker.Models.ApplicationUser", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("FiveThreeOneTracker.Models.WorkoutSet", b =>

@@ -1,0 +1,75 @@
+.ppl-setup {
+    max-width: 48rem;
+    margin-inline: auto;
+    padding-bottom: var(--space-6);
+}
+
+.setup-header {
+    margin-bottom: var(--space-5);
+}
+
+.setup-sub {
+    color: var(--color-text-muted);
+}
+
+.setup-card {
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    padding: var(--space-5);
+}
+
+.setup-card h2 {
+    margin-bottom: var(--space-3);
+}
+
+.schedule-zone {
+    max-width: 23rem;
+}
+
+.schedule-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1.5fr) minmax(8rem, 1fr) minmax(8rem, 1fr);
+    column-gap: var(--space-4);
+    align-items: center;
+    padding-block: var(--space-3);
+    border-top: 1px solid var(--color-border);
+}
+
+.schedule-row .form-group {
+    margin-bottom: 0;
+}
+
+.schedule-device,
+.schedule-today {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+}
+
+.schedule-today {
+    border-top: 1px solid var(--color-border);
+    padding-block: var(--space-3);
+}
+
+.schedule-today-actions {
+    flex-wrap: wrap;
+}
+
+.schedule-feedback,
+.setup-card h3 {
+    margin-top: var(--space-3);
+}
+
+@media (max-width: 40rem) {
+    .schedule-row {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        row-gap: var(--space-2);
+    }
+
+    .schedule-name {
+        grid-column: 1 / -1;
+    }
+}
