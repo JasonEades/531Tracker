@@ -32,6 +32,7 @@ public sealed class PplUpperLowerTests
         Assert.Equal(
             [PplDayType.Push, PplDayType.Pull, PplDayType.Legs, PplDayType.Upper, PplDayType.Lower],
             defaultDays.Select(d => d.DayType));
+        Assert.Equal([6, 6, 5, 6, 6], defaultDays.Select(d => d.ExerciseSlots.Count));
         Assert.All(defaultDays.SelectMany(d => d.ExerciseSlots), slot => Assert.NotNull(slot.ExerciseDefinitionId));
         Assert.Contains(defaultDays[2].ExerciseSlots, slot => slot.ExerciseName == "Back Squat");
         Assert.Contains(defaultDays[4].ExerciseSlots, slot => slot.ExerciseName == "Conventional Deadlift");
@@ -48,6 +49,7 @@ public sealed class PplUpperLowerTests
         Assert.Equal(0, await db.PplSessions.CountAsync());
         var upper = await programs.StartSessionAsync(program.Id, plan.Days[3].DayTemplateId);
         Assert.Equal("Garage Upper", upper.DayTemplate.Name);
+        Assert.Equal(6, upper.Exercises.Count);
         await sessions.CompleteSessionAsync(upper.Id);
         foreach (var day in plan.Days.Where(day => day.DayType is not (PplDayType.Upper or PplDayType.Lower)))
         {

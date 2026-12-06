@@ -747,27 +747,32 @@ public class PplProgramService(
         push.ExerciseSlots =
         [
             Slot(push, 1, "Barbell Bench Press", MuscleGroup.Chest, 4, 5, 8),
-            Slot(push, 2, "DB Shoulder Press", MuscleGroup.Shoulders, 3, 8, 12, inc: 2.5),
-            Slot(push, 3, "Lateral Raise", MuscleGroup.Shoulders, 3, 12, 15, inc: 2.5),
-            Slot(push, 4, "Tricep Pushdown", MuscleGroup.Triceps, 3, 10, 15, inc: 2.5),
+            Slot(push, 2, "Incline DB Press", MuscleGroup.Chest, 3, 8, 12, inc: 2.5),
+            Slot(push, 3, "DB Shoulder Press", MuscleGroup.Shoulders, 3, 8, 12, inc: 2.5),
+            Slot(push, 4, "Lateral Raise", MuscleGroup.Shoulders, 3, 12, 15, inc: 2.5),
+            Slot(push, 5, "Tricep Pushdown", MuscleGroup.Triceps, 3, 10, 15, inc: 2.5),
+            Slot(push, 6, "Overhead Tricep Ext", MuscleGroup.Triceps, 3, 10, 15, inc: 2.5),
         ];
 
         var pull = new PplDayTemplate { DayType = PplDayType.Pull, OrderInWeek = 2, Name = "Pull — Back and Biceps" };
         pull.ExerciseSlots =
         [
-            Slot(pull, 1, "Lat Pulldown", MuscleGroup.Back, 3, 8, 12, inc: 2.5),
-            Slot(pull, 2, "Chest-Supported Row", MuscleGroup.Back, 3, 8, 12, inc: 2.5),
-            Slot(pull, 3, "Face Pulls", MuscleGroup.RearDelts, 3, 12, 20, inc: 2.5),
-            Slot(pull, 4, "Dumbbell Curl", MuscleGroup.Biceps, 3, 10, 15, inc: 2.5),
+            Slot(pull, 1, "Weighted Pull-ups", MuscleGroup.Back, 4, 6, 10, inc: 2.5),
+            Slot(pull, 2, "Lat Pulldown", MuscleGroup.Back, 3, 8, 12, inc: 2.5),
+            Slot(pull, 3, "Chest-Supported Row", MuscleGroup.Back, 3, 8, 12, inc: 2.5),
+            Slot(pull, 4, "Face Pulls", MuscleGroup.RearDelts, 3, 12, 20, inc: 2.5),
+            Slot(pull, 5, "Dumbbell Curl", MuscleGroup.Biceps, 3, 10, 15, inc: 2.5),
+            Slot(pull, 6, "Incline DB Curl", MuscleGroup.Biceps, 3, 10, 15, inc: 2.5),
         ];
 
         var legs = new PplDayTemplate { DayType = PplDayType.Legs, OrderInWeek = 3, Name = "Legs — Squat Focus" };
         legs.ExerciseSlots =
         [
             Slot(legs, 1, "Back Squat", MuscleGroup.Quads, 4, 5, 8, inc: 10),
-            Slot(legs, 2, "Leg Press", MuscleGroup.Quads, 3, 10, 15, inc: 10),
-            Slot(legs, 3, "Leg Curl", MuscleGroup.Hamstrings, 3, 10, 15, inc: 2.5),
-            Slot(legs, 4, "Standing Calf Raise", MuscleGroup.Calves, 3, 12, 20),
+            Slot(legs, 2, "Romanian Deadlift", MuscleGroup.Hamstrings, 3, 8, 12),
+            Slot(legs, 3, "Leg Press", MuscleGroup.Quads, 3, 10, 15, inc: 10),
+            Slot(legs, 4, "Leg Curl", MuscleGroup.Hamstrings, 3, 10, 15, inc: 2.5),
+            Slot(legs, 5, "Standing Calf Raise", MuscleGroup.Calves, 3, 12, 20),
         ];
 
         var upper = new PplDayTemplate { DayType = PplDayType.Upper, OrderInWeek = 4, Name = "Upper — Press and Pull" };
@@ -777,16 +782,19 @@ public class PplProgramService(
             Slot(upper, 2, "Incline DB Press", MuscleGroup.Chest, 3, 8, 12, inc: 2.5),
             Slot(upper, 3, "Cable Row", MuscleGroup.Back, 3, 8, 12, inc: 2.5),
             Slot(upper, 4, "Chin-Ups", MuscleGroup.Back, 3, 6, 10, inc: 0, bodyweight: true),
-            Slot(upper, 5, "Hammer Curl", MuscleGroup.Biceps, 2, 10, 15, inc: 2.5),
+            Slot(upper, 5, "Tricep Dips", MuscleGroup.Triceps, 3, 8, 12, inc: 0, bodyweight: true),
+            Slot(upper, 6, "Hammer Curl", MuscleGroup.Biceps, 2, 10, 15, inc: 2.5),
         ];
 
         var lower = new PplDayTemplate { DayType = PplDayType.Lower, OrderInWeek = 5, Name = "Lower — Deadlift Focus" };
         lower.ExerciseSlots =
         [
             Slot(lower, 1, "Conventional Deadlift", MuscleGroup.Back, 3, 4, 6, inc: 10),
-            Slot(lower, 2, "Bulgarian Split Squat", MuscleGroup.Glutes, 3, 8, 12, inc: 2.5),
-            Slot(lower, 3, "Seated Leg Curl", MuscleGroup.Hamstrings, 3, 10, 15, inc: 2.5),
-            Slot(lower, 4, "Seated Calf Raise", MuscleGroup.Calves, 3, 12, 20, inc: 2.5),
+            Slot(lower, 2, "Hack Squat", MuscleGroup.Quads, 3, 8, 12, inc: 10),
+            Slot(lower, 3, "Bulgarian Split Squat", MuscleGroup.Glutes, 3, 8, 12, inc: 2.5),
+            Slot(lower, 4, "Leg Extension", MuscleGroup.Quads, 3, 10, 15, inc: 2.5),
+            Slot(lower, 5, "Seated Leg Curl", MuscleGroup.Hamstrings, 3, 10, 15, inc: 2.5),
+            Slot(lower, 6, "Seated Calf Raise", MuscleGroup.Calves, 3, 12, 20, inc: 2.5),
         ];
 
         return [push, pull, legs, upper, lower];
