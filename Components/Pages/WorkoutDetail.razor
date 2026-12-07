@@ -59,7 +59,8 @@ else
         </div>
     </div>
 
-    <RestTimerOverlay RemainingSeconds="restRemaining" OnStop="StopRestTimer" />
+    <RestTimerOverlay DurationSeconds="restSeconds" DurationChanged="SaveRestSeconds"
+                      RemainingSeconds="restRemaining" OnStop="StopRestTimer" />
 
     @if (workout.Status != WorkoutStatus.Completed && !showWorkoutPlan &&
          NextProgrammedSet is { } next)
@@ -108,13 +109,6 @@ else
             <button class="btn btn-outline btn-sm" @onclick="SaveWorkoutDate" disabled="@savingWorkoutDate">
                 @(savingWorkoutDate ? "Saving…" : "Save Date")
             </button>
-        </div>
-
-        <div class="session-date-row">
-            <label for="workout-rest">Rest timer</label>
-            <input id="workout-rest" class="form-control form-control-sm" type="number" min="0" max="600" step="5"
-                   value="@restSeconds" @onchange="SaveRestSeconds" />
-            <span class="text-muted">seconds</span>
         </div>
 
         @* ── Bar Selector ─────────────────────────────────── *@
@@ -544,6 +538,7 @@ else
 
     private List<Bar> bars = [];
     private Bar? defaultBar;
+    private UserEquipment? plateEquipment;
     private bool showBarPicker;
 
     private string CurrentBarName => workout?.Bar?.Name ?? defaultBar?.Name ?? "Bar";
@@ -580,6 +575,8 @@ else
         workout = await WorkoutService.GetWorkoutWithDetailsAsync(WorkoutId);
         if (workout is not null)
         {
+            if (workout.Status != WorkoutStatus.Completed)
+                plateEquipment ??= await PlateCalc.GetEquipmentAsync();
             restSeconds = Math.Clamp(workout.RestSeconds, 0, 600);
             warmupSets  = workout.Sets.Where(s => s.SetType == SetType.Warmup).OrderBy(s => s.SetNumber).ToList();
             mainSets    = workout.Sets.Where(s => !s.IsAdditional && s.SetType == SetType.Main).OrderBy(s => s.SetNumber).ToList();
@@ -607,13 +604,10 @@ else
         }
     }
 
-    private async Task SaveRestSeconds(ChangeEventArgs e)
+    private async Task SaveRestSeconds(int seconds)
     {
-        if (int.TryParse(e.Value?.ToString(), out var seconds))
-        {
-            restSeconds = Math.Clamp(seconds, 0, 600);
-            await WorkoutService.UpdateRestSecondsAsync(WorkoutId, restSeconds);
-        }
+        restSeconds = seconds;
+        await WorkoutService.UpdateRestSecondsAsync(WorkoutId, restSeconds);
     }
 
     private void BeginAdditionalSet()
@@ -765,7 +759,7 @@ else
         return @<WorkoutSetLogger @key="set.Id" SetLabel="@label" ExerciseName="@(focus ? name : null)"
                                  Target="@target" Weight="@(readOnly ? set.ActualWeight : weight)"
                                  Reps="@(readOnly ? set.ActualReps : set.ActualReps ?? set.PrescribedReps)"
-                                 Comparison="@comparison" BarWeight="@CurrentBarWeight" Focus="@focus"
+                                 Comparison="@comparison" BarWeight="@CurrentBarWeight" PlateInventory="@plateEquipment?.Plates" Focus="@focus"
                                  RequireWeight="true" IsLogged="@set.IsCompleted" ReadOnly="@readOnly"
                                  OnSave="entry => SaveProgrammedSet(set, entry)" />;
     }

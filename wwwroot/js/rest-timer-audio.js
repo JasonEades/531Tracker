@@ -33,13 +33,14 @@ window.restTimerAudio = (() => {
         }
 
         context ??= new AudioContext();
-        if (context.state === "suspended") {
+        if (context.state === "suspended" || context.state === "interrupted") {
             // Run during a user gesture, not a server-driven timer tick.
-            void context.resume();
+            void context.resume().catch(() => {});
         }
     }
 
     document.addEventListener("click", unlock, { capture: true });
+    document.addEventListener("touchend", unlock, { capture: true, passive: true });
     document.addEventListener("keydown", unlock, { capture: true });
 
     function beep(userId) {

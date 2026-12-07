@@ -121,6 +121,16 @@ test("legacy WebKit AudioContext is supported", () => {
     assert.equal(audio.beep(userId), true);
 });
 
+test("a touch gesture unlocks and resumes interrupted WebKit audio", () => {
+    const { audio, listeners, contexts } = setup({ legacy: true });
+    listeners.touchend();
+    assert.equal(audio.beep(userId), true);
+    contexts[0].state = "interrupted";
+    listeners.touchend();
+    assert.equal(contexts[0].resumeCount, 2);
+    assert.equal(audio.beep(userId), true);
+});
+
 test("beeps default to enabled and disabling persists across page loads", () => {
     const storage = new Map();
     const firstPage = setup({ storage });

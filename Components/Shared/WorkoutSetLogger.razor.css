@@ -46,5 +46,5 @@
 .set-summary { align-items: center; min-height: 44px; padding: var(--space-2) 0; }
 .set-summary strong { margin-left: auto; font-variant-numeric: tabular-nums; }
 .set-edit { font-size: var(--text-sm); text-decoration: underline; }
-.set-plates button { min-height: 44px; padding-inline: 0; color: var(--color-text-2); text-decoration: underline; }
-.set-plates .plate-chips-inline { margin: 0 0 var(--space-2); }
+.set-plates { display: grid; gap: var(--space-1); }
+.set-plates .plate-chips-inline { margin: 0; }

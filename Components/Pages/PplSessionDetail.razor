@@ -56,7 +56,8 @@ else
         </div>
     </div>
 
-    <RestTimerOverlay RemainingSeconds="restRemaining" OnStop="StopRestTimer" />
+    <RestTimerOverlay DurationSeconds="restSeconds" DurationChanged="SaveRestSeconds"
+                      RemainingSeconds="restRemaining" OnStop="StopRestTimer" />
 
     @if (session.Status != WorkoutStatus.Completed && !showWorkoutPlan &&
          NextSessionSet is { } next)
@@ -98,13 +99,6 @@ else
             <button class="btn btn-outline btn-sm" @onclick="SaveSessionDate" disabled="@savingSessionDate">
                 @(savingSessionDate ? "Saving…" : "Save Date")
             </button>
-        </div>
-
-        <div class="session-date-row">
-            <label for="ppl-session-rest">Rest timer</label>
-            <input id="ppl-session-rest" class="form-control form-control-sm" type="number" min="0" max="600" step="5"
-                   value="@restSeconds" @onchange="SaveRestSeconds" />
-            <span class="text-muted">seconds</span>
         </div>
 
         <div class="workout-notes-section">
@@ -413,6 +407,7 @@ else
     private string? exportError;
     private List<Bar> bars = [];
     private Bar? defaultBar;
+    private UserEquipment? plateEquipment;
     private int? barPickerExerciseId;
     private int? swapExerciseId;
     private List<ExerciseDefinition> swapOptions = [];
@@ -583,6 +578,8 @@ else
         sameWeightHistory = session is null ? [] : await SessionService.GetSameWeightPreviousSetsAsync(SessionId);
         if (session is not null)
         {
+            if (session.Status != WorkoutStatus.Completed)
+                plateEquipment ??= await PlateCalc.GetEquipmentAsync();
             restSeconds = Math.Clamp(session.RestSeconds, 0, 600);
             bars = await PlateCalc.GetBarsAsync();
             defaultBar = bars.FirstOrDefault(b => b.IsDefault) ?? bars.FirstOrDefault();
@@ -611,13 +608,10 @@ else
         }
     }
 
-    private async Task SaveRestSeconds(ChangeEventArgs e)
+    private async Task SaveRestSeconds(int seconds)
     {
-        if (int.TryParse(e.Value?.ToString(), out var seconds))
-        {
-            restSeconds = Math.Clamp(seconds, 0, 600);
-            await SessionService.UpdateRestSecondsAsync(SessionId, restSeconds);
-        }
+        restSeconds = seconds;
+        await SessionService.UpdateRestSecondsAsync(SessionId, restSeconds);
     }
 
     private async Task SaveSessionNotes()
@@ -710,6 +704,7 @@ else
                                  Reps="@(readOnly ? set.ActualReps : set.ActualReps ?? set.TargetReps)" Bodyweight="@bodyweight"
                                  MaxWeight="@PplSessionService.MaxWeight" MaxReps="@PplSessionService.MaxReps"
                                  HistoryForWeight="History" BarWeight="@(bodyweight ? null : BarFor(exercise).Weight)" Focus="@focus"
+                                 PlateInventory="@plateEquipment?.Plates"
                                  IsLogged="@set.IsCompleted" ReadOnly="@readOnly" OnRemove="remove"
                                  OnSave="entry => SaveSet(exercise, set, entry)" />;
     }

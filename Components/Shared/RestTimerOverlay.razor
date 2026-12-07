@@ -3,9 +3,17 @@
 @inject ILogger<RestTimerOverlay> Logger
 @inject ICurrentUserService UserContext
 
-@* Persistent, always-visible rest-timer badge plus a big center-screen flash
-   during the last moments of the rest period, so the timer is never missed
-   even if the user has scrolled away from the inline timer controls. *@
+<div class="session-date-row rest-timer-controls">
+    <label for="rest-timer-duration">Rest timer</label>
+    <input id="rest-timer-duration" class="form-control form-control-sm" type="number" min="0" max="600" step="5"
+           @bind:get="DurationSeconds" @bind:set="ChangeDuration" />
+    <span class="text-muted">seconds</span>
+    @if (RemainingSeconds > 0)
+    {
+        <span class="badge badge-warning rest-timer-value" role="timer">@FormatRest(RemainingSeconds)</span>
+        <button type="button" class="btn btn-outline btn-sm" aria-label="Stop rest timer" @onclick="OnStopClicked">Stop</button>
+    }
+</div>
 
 @if (RemainingSeconds > 0)
 {
@@ -24,11 +32,14 @@
 }
 
 @code {
+    [Parameter] public int DurationSeconds { get; set; }
+    [Parameter] public EventCallback<int> DurationChanged { get; set; }
     [Parameter] public int RemainingSeconds { get; set; }
     [Parameter] public EventCallback OnStop { get; set; }
 
     private bool IsUrgent => RemainingSeconds is > 0 and <= 10;
     private int lastRenderedSeconds;
+    private bool audioUserSet;
     private bool audioWarningShown;
     private string? currentUserId;
 
@@ -39,8 +50,9 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (firstRender && !string.IsNullOrWhiteSpace(currentUserId))
+        if (!audioUserSet && !string.IsNullOrWhiteSpace(currentUserId))
         {
+            audioUserSet = true;
             try
             {
                 await JS.InvokeVoidAsync("restTimerAudio.setCurrentUser", currentUserId);
@@ -93,6 +105,8 @@
     }
 
     private static string FormatRest(int seconds) => $"{seconds / 60}:{seconds % 60:D2}";
+
+    private Task ChangeDuration(int seconds) => DurationChanged.InvokeAsync(Math.Clamp(seconds, 0, 600));
 
     private Task OnStopClicked() => OnStop.InvokeAsync();
 }

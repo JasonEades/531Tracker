@@ -179,6 +179,11 @@ public class PlateCalculatorService(AppDbContext db, ICurrentUserService userCon
     {
         var equipment = await GetEquipmentAsync();
         var barWeight = barWeightOverride ?? (await GetDefaultBarAsync()).Weight;
+        return CalculatePlates(targetWeight, barWeight, equipment.Plates);
+    }
+
+    public static List<PlateLoadingResult> CalculatePlates(double targetWeight, double barWeight, IEnumerable<PlateInventory> inventory)
+    {
         var results = new List<PlateLoadingResult>();
 
         var remaining = targetWeight - barWeight;
@@ -187,7 +192,7 @@ public class PlateCalculatorService(AppDbContext db, ICurrentUserService userCon
 
         var perSide = remaining / 2.0;
 
-        foreach (var plate in equipment.Plates.OrderByDescending(p => p.Weight))
+        foreach (var plate in inventory.OrderByDescending(p => p.Weight))
         {
             if (plate.PairsAvailable <= 0 || plate.Weight > perSide)
                 continue;

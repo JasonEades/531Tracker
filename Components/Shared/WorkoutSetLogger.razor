@@ -1,5 +1,3 @@
-@inject IPlateCalculatorService PlateCalculator
-
 @if (ReadOnly)
 {
     <div class="set-summary">
@@ -48,6 +46,7 @@ else
     [Parameter] public bool ReadOnly { get; set; }
     [Parameter] public bool Focus { get; set; }
     [Parameter] public double? BarWeight { get; set; }
+    [Parameter] public IEnumerable<PlateInventory>? PlateInventory { get; set; }
     [Parameter, EditorRequired] public EventCallback<Entry> OnSave { get; set; }
     [Parameter] public EventCallback OnRemove { get; set; }
 
@@ -56,12 +55,6 @@ else
     private (double? Weight, int? Reps, bool Logged)? previousValues;
     private bool saving;
     private string? error;
-    private bool calculatingPlates;
-    private bool showPlates;
-    private double? plateLoad;
-    private double? plateBarWeight;
-    private IReadOnlyList<PlateLoadingResult>? plates;
-    private bool PlatesVisible => showPlates && plateLoad == inputWeight && plateBarWeight == BarWeight;
     private string Result => Bodyweight || Weight is null
         ? $"{Reps ?? 0} reps"
         : $"{Weight:0.##} lb × {Reps ?? 0}";
@@ -95,7 +88,7 @@ else
                 <label>
                     <span>Weight (lb)</span>
                     <input class="form-control" type="number" inputmode="decimal" min="0" max="@MaxWeight" step="any"
-                           @bind="inputWeight" @bind:event="oninput" required="@RequireWeight" disabled="@(saving || calculatingPlates)" />
+                           @bind="inputWeight" @bind:event="oninput" required="@RequireWeight" disabled="@saving" />
                 </label>
             }
             <label>
@@ -103,7 +96,7 @@ else
                 <input class="form-control" type="number" inputmode="numeric" min="0" max="@MaxReps" required
                        @bind="inputReps" @bind:event="oninput" disabled="@saving" />
             </label>
-            <button class="btn @(Focus ? "btn-primary" : "btn-outline")" type="submit" disabled="@(saving || calculatingPlates)">
+            <button class="btn @(Focus ? "btn-primary" : "btn-outline")" type="submit" disabled="@saving">
                 @(saving ? "Saving…" : IsLogged ? "Save changes" : "Log set")
             </button>
         </form>
@@ -111,18 +104,17 @@ else
         {
             <p class="set-error" role="alert">@error</p>
         }
-        @if (BarWeight is double bar && inputWeight is double load && double.IsFinite(load) && load >= bar
+        @if (!Bodyweight && PlateInventory is not null && BarWeight is double bar
+             && inputWeight is double load && double.IsFinite(load) && load >= bar
              && (MaxWeight is not double maximum || load <= maximum))
         {
+            var plates = PlateCalculatorService.CalculatePlates(load, bar, PlateInventory);
             <div class="set-plates">
-                <button class="btn btn-ghost" type="button" aria-expanded="@PlatesVisible" disabled="@(saving || calculatingPlates)"
-                        @onclick="TogglePlates">@(calculatingPlates ? "Calculating…" : "Plates per side")</button>
-                @if (PlatesVisible)
+                <p class="set-reference">Plates per side</p>
+                @if (plates.Count > 0)
                 {
-                    @if (plates is { Count: > 0 })
-                    {
-                        var loadedWeight = bar + 2 * plates.Sum(plate => plate.PlateWeight * plate.CountPerSide);
-                        <div class="plate-chips-inline" aria-label="Plates per side for @load lb">
+                    var loadedWeight = bar + 2 * plates.Sum(plate => plate.PlateWeight * plate.CountPerSide);
+                    <div class="plate-chips-inline" role="group" aria-label="Plates per side for @load lb">
                         @foreach (var plate in plates)
                         {
                             @for (var i = 0; i < plate.CountPerSide; i++)
@@ -130,16 +122,15 @@ else
                                 <span class="plate-chip-sm @PlateTone.For(plate.PlateWeight)">@plate.PlateWeight.ToString("0.##")</span>
                             }
                         }
-                        </div>
-                        @if (Math.Abs(loadedWeight - load) > 0.001)
-                        {
-                            <p class="set-reference">These plates load @loadedWeight.ToString("0.##") lb total.</p>
-                        }
-                    }
-                    else
+                    </div>
+                    @if (Math.Abs(loadedWeight - load) > 0.001)
                     {
-                        <p class="set-reference">@(load == bar ? "Empty bar" : "No plates available for this load.")</p>
+                        <p class="set-reference">These plates load @loadedWeight.ToString("0.##") lb total.</p>
                     }
+                }
+                else
+                {
+                    <p class="set-reference">@(load == bar ? "Empty bar" : "No plates available for this load.")</p>
                 }
             </div>
         }
@@ -148,11 +139,11 @@ else
             <div class="set-actions">
                 @if (IsLogged)
                 {
-                    <button class="btn btn-ghost" type="button" disabled="@(saving || calculatingPlates)" @onclick="() => Save(false)">Mark incomplete</button>
+                    <button class="btn btn-ghost" type="button" disabled="@saving" @onclick="() => Save(false)">Mark incomplete</button>
                 }
                 @if (OnRemove.HasDelegate)
                 {
-                    <button class="btn btn-ghost" type="button" disabled="@(saving || calculatingPlates)" @onclick="Remove">Remove set</button>
+                    <button class="btn btn-ghost" type="button" disabled="@saving" @onclick="Remove">Remove set</button>
                 }
             </div>
         }
@@ -160,7 +151,7 @@ else
 
     private async Task Save(bool isLogged)
     {
-        if (saving || calculatingPlates) return;
+        if (saving) return;
         if (inputReps is not int reps || reps < 0 || (MaxReps is int maxReps && reps > maxReps)
             || (RequireWeight && inputWeight is null)
             || (inputWeight is double weight && (!double.IsFinite(weight) || weight < 0 || (MaxWeight is double maxWeight && weight > maxWeight))))
@@ -182,28 +173,5 @@ else
         saving = true;
         try { await OnRemove.InvokeAsync(); }
         finally { saving = false; }
-    }
-
-    private async Task TogglePlates()
-    {
-        if (saving || calculatingPlates || inputWeight is not double weight || BarWeight is not double bar) return;
-        if (PlatesVisible)
-        {
-            showPlates = false;
-            return;
-        }
-
-        calculatingPlates = true;
-        try
-        {
-            if (plateLoad != weight || plateBarWeight != bar)
-            {
-                plates = await PlateCalculator.CalculatePlates(weight, bar);
-                plateLoad = weight;
-                plateBarWeight = bar;
-            }
-            showPlates = true;
-        }
-        finally { calculatingPlates = false; }
     }
 }

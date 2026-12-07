@@ -1,3 +1,6 @@
+.rest-timer-controls { margin-bottom: var(--space-3); }
+.rest-timer-value { font-variant-numeric: tabular-nums; }
+
 /* The countdown stays reachable above the mobile navigation. */
 .rest-timer-float {
     position: fixed;
@@ -31,10 +34,6 @@
     .rest-timer-float { bottom: 1rem; }
 }
 
-@media (prefers-reduced-motion: reduce) {
-    .rest-timer-flash { display: none !important; }
-}
-
 /* Big center-screen flash for the final countdown seconds. Re-created on
    every tick (via @@key) so the CSS animation always replays. */
 .rest-timer-flash {
@@ -55,6 +54,10 @@
     color: var(--color-primary);
     text-shadow: 0 4px 24px rgba(0, 0, 0, 0.7);
     animation: rest-timer-pop 0.9s ease-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .rest-timer-flash span { animation: none; }
 }
 
 @keyframes rest-timer-pop {
