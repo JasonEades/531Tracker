@@ -1,5 +1,7 @@
 @inject IPplProgramService PplService
 @inject IAccessoryService AccessoryService
+@inject GymEquipmentService Gym
+@inject IExerciseLibraryService ExerciseLibrary
 @inject NavigationManager Nav
 
 <PageTitle>@SetupTitle — Jason's Garage Lab</PageTitle>
@@ -86,6 +88,10 @@
         <p class="option-hint" style="margin-bottom:var(--space-4)">
              These are the exercises included in your program. Starting weights are optional and can be entered now or during your first workout.
         </p>
+        @if (preview.SelectMany(day => day.ExerciseSlots).Any(slot => NeedsOtherEquipment(slot.ExerciseName)))
+        {
+            <p class="option-hint">Exercises marked below may need other equipment. After creating the program, use Swap in the workout to see replacements that fit your gym.</p>
+        }
 
         @foreach (var day in preview)
         {
@@ -94,7 +100,13 @@
                 @foreach (var ex in day.ExerciseSlots)
                 {
                     <div class="ex-row">
-                        <span class="ex-name">@ex.ExerciseName</span>
+                        <span class="ex-name">
+                            @ex.ExerciseName
+                            @if (NeedsOtherEquipment(ex.ExerciseName))
+                            {
+                                <span class="badge badge-warning">Check equipment</span>
+                            }
+                        </span>
                         <span class="ex-meta">@ex.TargetSets×@ex.RepsMin–@ex.RepsMax</span>
                     </div>
                 }
@@ -210,6 +222,7 @@
     private Dictionary<int, List<RankedAccessory>> rankedOptions = [];
     private Dictionary<int, int> accessorySource = [];
     private HashSet<int> autoMatched = [];
+    private HashSet<string> exercisesNeedingEquipment = new(StringComparer.OrdinalIgnoreCase);
 
     private sealed record RankedAccessory(AccessoryWeightOption Option, double Score);
 
@@ -220,6 +233,21 @@
         else if (int.TryParse(InitialDays, out var days) && days is 3 or PplProgram.UpperLowerDaysPerWeek or 6)
             SelectSplit(days);
     }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!RendererInfo.IsInteractive) return;
+
+        var profile = await Gym.GetAsync();
+        if (profile is null) return;
+
+        exercisesNeedingEquipment = (await ExerciseLibrary.GetExercisesAsync())
+            .Where(exercise => exercise.UserId is null && profile.Check(exercise.Equipment) == GymExerciseAvailability.MissingEquipment)
+            .Select(exercise => exercise.Name)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private bool NeedsOtherEquipment(string name) => exercisesNeedingEquipment.Contains(name);
 
     private void SelectSplit(int days)
     {

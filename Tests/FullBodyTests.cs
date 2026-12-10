@@ -22,12 +22,14 @@ public sealed class FullBodyTests
     {
         using var services = new ServiceCollection()
             .AddLogging()
-            .AddDbContext<AppDbContext>(options => options.UseSqlite("Data Source=:memory:"))
+            .AddDbContextFactory<AppDbContext>(options => options.UseSqlite("Data Source=:memory:"))
             .AddScoped<ICurrentUserService, TestCurrentUserService>()
             .AddScoped<IWeightCalculator, WeightCalculator>()
             .AddScoped<IEstimatedStrengthService, EstimatedStrengthService>()
             .AddScoped<IPplProgramService, PplProgramService>()
             .AddScoped<IAccessoryService, AccessoryService>()
+            .AddScoped<IExerciseLibraryService, ExerciseLibraryService>()
+            .AddScoped<GymEquipmentService>()
             .AddScoped<NavigationManager, TestNavigationManager>()
             .BuildServiceProvider();
         using var scope = services.CreateScope();

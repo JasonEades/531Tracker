@@ -1,0 +1,100 @@
+@inject GymEquipmentService Gym
+@inject ILogger<GymEquipmentSettings> Logger
+
+<section class="card mb-4" id="gym-equipment" aria-labelledby="gym-equipment-title">
+    <div class="card-body">
+        <h2 id="gym-equipment-title">Gym equipment</h2>
+        <p class="text-muted">Select what you can use at your gym. The exercise library and workout pickers will show exercises that fit your setup. Save an empty list for bodyweight training.</p>
+
+        <div class="flex gap-1 mt-2 mb-2">
+            <button type="button" class="btn btn-outline btn-sm" @onclick="SelectAll" disabled="@Disabled">Select all</button>
+            <button type="button" class="btn btn-outline btn-sm" @onclick="selected.Clear" disabled="@Disabled">Clear selection</button>
+        </div>
+        <fieldset class="equipment-group" disabled="@Disabled">
+            <legend>Free weights and accessories</legend>
+            <div class="equipment-grid">@EquipmentChoices(GymEquipmentProfile.FreeWeights)</div>
+        </fieldset>
+        <fieldset class="equipment-group" disabled="@Disabled">
+            <legend>Machines and cable attachments</legend>
+            <div class="equipment-grid">@EquipmentChoices(GymEquipmentProfile.Machines)</div>
+        </fieldset>
+
+        <div class="flex gap-1 mt-3">
+            <button type="button" class="btn btn-primary" @onclick="() => Save(new GymEquipmentProfile(selected))" disabled="@Disabled">Save equipment</button>
+            @if (configured)
+            {
+                <button type="button" class="btn btn-outline" @onclick="() => Save(null)" disabled="@Disabled">Remove equipment list</button>
+            }
+        </div>
+        @if (error is not null)
+        {
+            <p class="text-danger mt-2" role="alert">@error</p>
+        }
+        @if (status is not null)
+        {
+            <p class="text-muted mt-2" role="status">@status</p>
+        }
+    </div>
+</section>
+
+@code {
+    private readonly HashSet<string> selected = new(StringComparer.OrdinalIgnoreCase);
+    private bool loading = true;
+    private bool saving;
+    private bool configured;
+    private string? status;
+    private string? error;
+    private bool Disabled => loading || saving;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!RendererInfo.IsInteractive) return;
+
+        var profile = await Gym.GetAsync();
+        if (profile is not null) selected.UnionWith(profile.Equipment);
+        configured = profile is not null;
+        loading = false;
+    }
+
+    private RenderFragment EquipmentChoices(IEnumerable<string> options) => @<text>
+        @foreach (var item in options)
+        {
+            <label class="equipment-choice">
+                <input type="checkbox" checked="@selected.Contains(item)" @onchange="e => Toggle(item, e.Value is true)" />
+                @item
+            </label>
+        }
+    </text>;
+
+    private void Toggle(string item, bool enabled)
+    {
+        if (enabled) selected.Add(item);
+        else selected.Remove(item);
+    }
+
+    private void SelectAll() => selected.UnionWith(GymEquipmentProfile.Options);
+
+    private async Task Save(GymEquipmentProfile? profile)
+    {
+        if (Disabled) return;
+
+        saving = true;
+        status = error = null;
+        try
+        {
+            await Gym.SaveAsync(profile);
+            configured = profile is not null;
+            if (!configured) selected.Clear();
+            status = configured ? "Gym equipment saved." : "Equipment matching is off.";
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Unable to save gym equipment.");
+            error = "Couldn’t save your gym equipment. Try again.";
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+}

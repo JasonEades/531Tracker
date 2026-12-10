@@ -2,6 +2,7 @@
 @attribute [Authorize]
 @rendermode InteractiveServer
 @implements IAsyncDisposable
+@inject GymEquipmentService Gym
 @inject IWorkoutService WorkoutService
 @inject IAccessoryService AccessoryService
 @inject IBbbMappingService BbbMapping
@@ -85,18 +86,7 @@ else
             }
             @if (workout.Status != WorkoutStatus.Completed)
             {
-                @if (confirmSkip)
-                {
-                    <span class="skip-confirm">Skip and clear anything logged?
-                        <button class="btn btn-danger btn-sm" @onclick="SkipWorkout">Skip</button>
-                        <button class="btn btn-ghost btn-sm" @onclick="() => confirmSkip = false">Cancel</button>
-                    </span>
-                }
-                else
-                {
-                    <button class="btn btn-outline btn-sm" title="Close this workout without training (e.g. injury) — no sets logged"
-                            @onclick="() => confirmSkip = true">⏭ Skip</button>
-                }
+                <SkipWorkoutButton HasLoggedWork="@(SetsDone > 0)" OnSkip="SkipWorkout" />
             }
             @if (workout.Status == WorkoutStatus.Completed)
             {
@@ -325,12 +315,13 @@ else
             @if (showAddAccessory)
             {
                 <div class="add-accessory-form">
+                    <GymEquipmentFilter Configured="@(gymProfile is not null)" ShowAll="@showAllEquipment" ShowAllChanged="ChangeAccessoryFilter" />
                     <div class="form-group">
                         <label class="form-label">Accessory Exercise</label>
-                        <select class="form-control" @onchange="OnAccessorySelected">
+                        <select class="form-control" value="@selectedExerciseKey" @onchange="OnAccessorySelected">
                             <option value="">Select an exercise…</option>
                             <optgroup label="Exercises">
-                                @foreach (var option in exerciseOptions.Where(o => !o.IsCardio))
+                                @foreach (var option in exerciseOptions.Where(o => !o.IsCardio && IsCompatible(o)))
                                 {
                                     <option value="@option.Key">@option.Name</option>
                                 }
@@ -433,13 +424,9 @@ else
     }
 
     @* ── Finish workout ───────────────── *@
-    @if (workout.Status == WorkoutStatus.InProgress)
+    @if (workout.Status == WorkoutStatus.InProgress || (workout.Status == WorkoutStatus.NotStarted && SetsDone > 0))
     {
-        <div class="workout-finish-action">
-            <button class="btn @(SetsTotal > 0 && SetsDone == SetsTotal ? "btn-success" : "btn-outline") btn-full btn-lg" @onclick="CompleteWorkout">
-                ✓ Finish Workout
-            </button>
-        </div>
+        <FinishWorkoutButton SetsDone="@SetsDone" SetsTotal="@SetsTotal" OnFinish="CompleteWorkout" />
     }
 }
 
@@ -478,8 +465,9 @@ else
     private double? editAdditionalRir;
     private string? editAdditionalNotes;
 
-    private int SetsTotal => warmupSets.Count + mainSets.Count + bbbSets.Count + fslSets.Count;
-    private int SetsDone  => warmupSets.Concat(mainSets).Concat(bbbSets).Concat(fslSets).Count(s => s.IsCompleted);
+    private int SetsTotal => workout is null ? 0 : workout.Sets.Count + workout.WorkoutAccessories.Sum(a => a.Sets);
+    private int SetsDone => workout is null ? 0 : workout.Sets.Count(s => s.IsCompleted)
+        + workout.WorkoutAccessories.Where(a => a.IsCompleted).Sum(a => a.Sets);
 
     private double? EstimatedOneRepMax
     {
@@ -545,6 +533,8 @@ else
     private double CurrentBarWeight => workout?.Bar?.Weight ?? defaultBar?.Weight ?? 45;
 
     private List<AccessoryExerciseOption> exerciseOptions = [];
+    private GymEquipmentProfile? gymProfile;
+    private bool showAllEquipment;
     private bool showAddAccessory;
     private string? selectedExerciseKey;
     private double newAccWeight;
@@ -565,6 +555,7 @@ else
 
         bars = await PlateCalc.GetBarsAsync();
         defaultBar = bars.FirstOrDefault(b => b.IsDefault) ?? bars.FirstOrDefault();
+        gymProfile = await Gym.GetAsync();
         await LoadWorkout();
         exerciseOptions = await AccessoryService.GetExerciseOptionsAsync();
         loading = false;
@@ -722,12 +713,10 @@ else
         await LoadWorkout();
     }
 
-    private bool confirmSkip;
     private bool showWorkoutPlan;
 
     private async Task SkipWorkout()
     {
-        confirmSkip = false;
         StopRestTimer();
         await WorkoutService.SkipWorkoutAsync(WorkoutId);
         await LoadWorkout();
@@ -846,6 +835,16 @@ else
             selectedExerciseKey = null;
             suggestedUsage = null;
         }
+    }
+
+    private bool IsCompatible(AccessoryExerciseOption option) => option.IsCardio || showAllEquipment
+        || gymProfile?.CanPerform(option.Equipment) != false;
+
+    private async Task ChangeAccessoryFilter(bool showAll)
+    {
+        showAllEquipment = showAll;
+        if (exerciseOptions.Any(option => option.Key == selectedExerciseKey && !IsCompatible(option)))
+            await OnAccessorySelected(new ChangeEventArgs());
     }
 
     private async Task AddAccessory()

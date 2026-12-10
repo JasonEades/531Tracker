@@ -1,0 +1,45 @@
+@if (confirm)
+{
+    <span class="skip-confirm">
+        @(HasLoggedWork ? "Clear your logged sets and mark this workout skipped?" : "Mark this workout skipped?")
+        <button type="button" class="btn btn-danger btn-sm" disabled="@saving" @onclick="Confirm">@ActionLabel</button>
+        <button type="button" class="btn btn-ghost btn-sm" disabled="@saving" @onclick="() => confirm = false">Cancel</button>
+    </span>
+}
+else
+{
+    <button type="button" class="btn btn-outline btn-sm" @onclick="() => confirm = true">@ActionLabel</button>
+}
+
+@code {
+    [Parameter] public bool HasLoggedWork { get; set; }
+    [Parameter, EditorRequired] public EventCallback OnSkip { get; set; }
+
+    private bool confirm;
+    private bool discardConfirmed;
+    private bool saving;
+    private string ActionLabel => HasLoggedWork ? "Discard workout" : "Skip workout";
+
+    protected override void OnParametersSet()
+    {
+        if (confirm && discardConfirmed != HasLoggedWork)
+            confirm = false;
+        discardConfirmed = HasLoggedWork;
+    }
+
+    private async Task Confirm()
+    {
+        if (saving || !confirm) return;
+
+        saving = true;
+        try
+        {
+            await OnSkip.InvokeAsync();
+            confirm = false;
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+}

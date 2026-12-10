@@ -1,0 +1,20 @@
+<div class="mt-2 mb-2">
+    @if (Configured)
+    {
+        <label class="flex items-center gap-1">
+            <input type="checkbox" checked="@ShowAll" @onchange="e => ShowAllChanged.InvokeAsync(e.Value is true)" />
+            Show all exercises
+        </label>
+        <a class="option-hint" href="/settings#gym-equipment">Edit gym equipment</a>
+    }
+    else
+    {
+        <a class="option-hint" href="/settings#gym-equipment">Set up gym equipment</a>
+    }
+</div>
+
+@code {
+    [Parameter] public bool Configured { get; set; }
+    [Parameter] public bool ShowAll { get; set; }
+    [Parameter] public EventCallback<bool> ShowAllChanged { get; set; }
+}

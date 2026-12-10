@@ -6,12 +6,53 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace FiveThreeOneTracker.Tests;
 
 public sealed class ExerciseLibraryTests
 {
+    [Fact]
+    public async Task GymEquipmentIsPrivateAndAnEmptyProfileStillMatchesBodyweightExercises()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        using var services = new ServiceCollection()
+            .AddDbContextFactory<AppDbContext>(options => options.UseSqlite(connection))
+            .BuildServiceProvider();
+        var dbFactory = services.GetRequiredService<IDbContextFactory<AppDbContext>>();
+        await using var db = await dbFactory.CreateDbContextAsync();
+        await db.Database.EnsureCreatedAsync();
+        db.Users.AddRange(new ApplicationUser { Id = "home" }, new ApplicationUser { Id = "commercial" });
+        await db.SaveChangesAsync();
+
+        var homeGym = new GymEquipmentService(dbFactory, new TestCurrentUserService("home"));
+        var commercialGym = new GymEquipmentService(dbFactory, new TestCurrentUserService("commercial"));
+        await homeGym.SaveAsync(new GymEquipmentProfile(["Dumbbells", "Flat bench"]));
+
+        var profile = Assert.IsType<GymEquipmentProfile>(await homeGym.GetAsync());
+        Assert.True(profile.CanPerform("Dumbbell, flat bench"));
+        Assert.True(profile.CanPerform("Dumbbell or kettlebell"));
+        Assert.True(profile.CanPerform("Bench or box, dumbbells optional"));
+        Assert.False(profile.CanPerform("Dumbbell, incline bench"));
+        Assert.False(profile.CanPerform("Barbell, flat bench, rack"));
+        Assert.Equal(GymExerciseAvailability.Unknown, profile.Check("Custom machine"));
+        Assert.Null(await commercialGym.GetAsync());
+
+        await homeGym.SaveAsync(new GymEquipmentProfile([]));
+        await commercialGym.SaveAsync(new GymEquipmentProfile(GymEquipmentProfile.Options));
+        var bodyweight = Assert.IsType<GymEquipmentProfile>(await homeGym.GetAsync());
+        Assert.True(bodyweight.CanPerform("Bodyweight or dumbbells"));
+        Assert.False(bodyweight.CanPerform("Pull-up bar"));
+        Assert.True((await commercialGym.GetAsync())!.CanPerform("Lat pulldown station, close-grip handle"));
+        Assert.False(new GymEquipmentProfile(["Cable station"]).CanPerform("Cable, rope attachment"));
+        Assert.False(new GymEquipmentProfile(["Cable station"]).CanPerform("Lat pulldown station"));
+
+        await homeGym.SaveAsync(null);
+        Assert.Null(await homeGym.GetAsync());
+    }
+
     [Fact]
     public async Task LibrarySearchFiltersAndCustomExercisesArePrivateToTheirOwner()
     {
@@ -183,6 +224,9 @@ public sealed class ExerciseLibraryTests
 
         var catalog = await new ExerciseLibraryService(context, new TestCurrentUserService("owner")).GetExercisesAsync();
         Assert.Equal(77, catalog.Count(exercise => exercise.UserId == null));
+        var fullGym = new GymEquipmentProfile(GymEquipmentProfile.Options);
+        Assert.All(catalog, exercise => Assert.True(fullGym.CanPerform(exercise.Equipment), exercise.Name));
+        Assert.Equal("Barbell, flat bench, rack", catalog.Single(exercise => exercise.Id == -1).Equipment);
         Assert.All(catalog.Where(exercise => exercise.UserId == null), exercise =>
             Assert.StartsWith("https://www.youtube.com/watch?v=", ExerciseHelpVideoLinks.GetWatchUrl(exercise)));
         var legacySlots = await context.PplExerciseSlots.OrderBy(slot => slot.OrderInDay).ToListAsync();
@@ -208,11 +252,9 @@ public sealed class ExerciseLibraryTests
         var migrator = context.GetService<IMigrator>();
         await migrator.MigrateAsync("20261027211549_AddPplExerciseBars");
 
-        context.Users.AddRange(
-            new ApplicationUser { Id = "owner", UserName = "owner" },
-            new ApplicationUser { Id = "other", UserName = "other" });
-        await context.SaveChangesAsync();
         await context.Database.ExecuteSqlRawAsync("""
+            INSERT INTO "AspNetUsers" ("Id", "UserName", "EmailConfirmed", "PhoneNumberConfirmed", "TwoFactorEnabled", "LockoutEnabled", "AccessFailedCount", "IsEnabled")
+            VALUES ('owner', 'owner', 0, 0, 0, 0, 0, 1), ('other', 'other', 0, 0, 0, 0, 0, 1);
             INSERT INTO "ExerciseDefinitions" ("Id", "Name", "PrimaryMuscle", "SecondaryMuscles", "Equipment", "MovementType", "Instructions", "UserId")
             VALUES (500, 'Sled Push', 'Quads', '', '', '', 'Push it.', 'owner');
             INSERT INTO "Accessories" ("Id", "Name", "Category", "IsActive", "UserId")

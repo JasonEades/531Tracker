@@ -436,6 +436,9 @@ namespace FiveThreeOneTracker.Migrations
                     b.Property<bool>("EmailConfirmed")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("GymEquipment")
+                        .HasColumnType("text");
+
                     b.Property<bool>("IsEnabled")
                         .HasColumnType("boolean");
 
@@ -769,7 +772,7 @@ namespace FiveThreeOneTracker.Migrations
                         new
                         {
                             Id = -1,
-                            Equipment = "Barbell",
+                            Equipment = "Barbell, flat bench, rack",
                             Instructions = "Lie on the bench with feet planted. Lower the bar under control to the mid-chest, then press it upward until your arms are extended.",
                             MovementType = "Horizontal push",
                             Name = "Barbell Bench Press",
@@ -839,7 +842,7 @@ namespace FiveThreeOneTracker.Migrations
                         new
                         {
                             Id = -8,
-                            Equipment = "Cable",
+                            Equipment = "Lat pulldown station",
                             Instructions = "Grip the bar wider than shoulder width. Pull it toward your upper chest while keeping your torso steady, then return with control.",
                             MovementType = "Vertical pull",
                             Name = "Lat Pulldown",
@@ -859,7 +862,7 @@ namespace FiveThreeOneTracker.Migrations
                         new
                         {
                             Id = -10,
-                            Equipment = "Cable",
+                            Equipment = "Seated cable row station",
                             Instructions = "Sit tall and brace. Pull the handle toward your torso by driving your elbows back, then extend your arms without rounding your back.",
                             MovementType = "Horizontal pull",
                             Name = "Cable Row",
@@ -889,7 +892,7 @@ namespace FiveThreeOneTracker.Migrations
                         new
                         {
                             Id = -13,
-                            Equipment = "Cable",
+                            Equipment = "Cable, rope attachment",
                             Instructions = "Set the cable around face height. Pull the rope toward your face with elbows high, then return while keeping your shoulders controlled.",
                             MovementType = "Horizontal pull",
                             Name = "Face Pulls",
@@ -1009,7 +1012,7 @@ namespace FiveThreeOneTracker.Migrations
                         new
                         {
                             Id = -25,
-                            Equipment = "Barbell, incline bench",
+                            Equipment = "Barbell, incline bench, rack",
                             Instructions = "Set the bench to a low incline. Lower the bar under control to the upper chest, then press to full extension.",
                             MovementType = "Incline push",
                             Name = "Incline Barbell Bench",
@@ -1139,7 +1142,7 @@ namespace FiveThreeOneTracker.Migrations
                         new
                         {
                             Id = -41,
-                            Equipment = "Barbell, bench",
+                            Equipment = "Barbell, flat bench, rack",
                             Instructions = "Use a comfortable grip narrower than your regular bench press. Lower the bar under control and press while keeping wrists stacked over elbows.",
                             MovementType = "Horizontal push",
                             Name = "Close-Grip Bench Press",
@@ -1279,7 +1282,7 @@ namespace FiveThreeOneTracker.Migrations
                         new
                         {
                             Id = -57,
-                            Equipment = "Cable, close-grip handle",
+                            Equipment = "Lat pulldown station, close-grip handle",
                             Instructions = "Sit with thighs secured and hold a close-grip handle. Pull toward your upper chest while keeping your torso steady, then return slowly.",
                             MovementType = "Vertical pull",
                             Name = "Close-Grip Lat Pulldown",

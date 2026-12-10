@@ -6,6 +6,8 @@
 @inject IPplProgressionService Progression
 @inject IPplExerciseSwapService SwapService
 @inject IPlateCalculatorService PlateCalc
+@inject GymEquipmentService Gym
+@inject IExerciseLibraryService ExerciseLibrary
 @inject NavigationManager Nav
 
 <PageTitle>@(session?.DayTemplate.Name ?? "Workout Session") — Jason's Garage Lab</PageTitle>
@@ -59,6 +61,11 @@ else
     <RestTimerOverlay DurationSeconds="restSeconds" DurationChanged="SaveRestSeconds"
                       RemainingSeconds="restRemaining" OnStop="StopRestTimer" />
 
+    @if (session.Status != WorkoutStatus.Completed && !showWorkoutPlan && MissingEquipmentExercises.Any())
+    {
+        <p class="option-hint mb-2">Check gym equipment for @string.Join(", ", MissingEquipmentExercises). Open the full workout to choose a swap.</p>
+    }
+
     @if (session.Status != WorkoutStatus.Completed && !showWorkoutPlan &&
          NextSessionSet is { } next)
     {
@@ -75,18 +82,7 @@ else
             }
             @if (session.Status != WorkoutStatus.Completed)
             {
-                @if (confirmSkip)
-                {
-                    <span class="skip-confirm">Skip and clear anything logged?
-                        <button class="btn btn-danger btn-sm" @onclick="SkipSession">Skip</button>
-                        <button class="btn btn-ghost btn-sm" @onclick="() => confirmSkip = false">Cancel</button>
-                    </span>
-                }
-                else
-                {
-                    <button class="btn btn-outline btn-sm" title="Close this workout without training (e.g. injury) — no sets logged, no weight increase"
-                            @onclick="() => confirmSkip = true">⏭ Skip</button>
-                }
+                <SkipWorkoutButton HasLoggedWork="@(SetsDone > 0)" OnSkip="SkipSession" />
             }
             @if (session.Status == WorkoutStatus.Completed)
             {
@@ -146,6 +142,10 @@ else
                 <div class="ppl-exercise-header">
                     <div>
                         <div class="ppl-exercise-name">@exercise.ExerciseName</div>
+                        @if (session.Status != WorkoutStatus.Completed && NeedsOtherEquipment(exercise) is { } requirements)
+                        {
+                            <div class="option-hint">Check gym equipment · @requirements</div>
+                        }
                         <div class="ppl-exercise-meta">
                             @if (exercise.TargetSets > 0)
                             {
@@ -200,27 +200,28 @@ else
                 @if (swapExerciseId == exercise.Id)
                 {
                     <div class="ppl-swap-panel">
-                        @if (swapOptions.Count == 0 && accessoryOptions.Count == 0)
+                        <GymEquipmentFilter Configured="@(gymProfile is not null)" ShowAll="@showAllSwapEquipment" ShowAllChanged="ChangeSwapFilter" />
+                        @if (!VisibleSwaps.Any() && !VisibleSwapAccessories.Any())
                         {
-                            <p class="text-muted">No other @exercise.EffectiveMuscleGroup exercises or accessories available. Add a custom exercise in the exercise library or an accessory on the Accessories page.</p>
+                            <p class="text-muted">No matching replacements. Show all exercises to view other equipment or add a custom exercise in the library.</p>
                         }
                         else
                         {
                             <label for="swap-@exercise.Id">Replace @exercise.ExerciseName with</label>
                             <select id="swap-@exercise.Id" class="form-control form-control-sm" @bind="swapSelection">
-                                @if (swapOptions.Count > 0)
+                                @if (VisibleSwaps.Any())
                                 {
                                     <optgroup label="@($"{exercise.EffectiveMuscleGroup} exercises")">
-                                        @foreach (var option in swapOptions)
+                                        @foreach (var option in VisibleSwaps)
                                         {
                                             <option value="d:@option.Id">@option.Name@(string.IsNullOrWhiteSpace(option.Equipment) ? "" : $" — {option.Equipment}")</option>
                                         }
                                     </optgroup>
                                 }
-                                @if (accessoryOptions.Count > 0)
+                                @if (VisibleSwapAccessories.Any())
                                 {
                                     <optgroup label="Your accessories (last weight)">
-                                        @foreach (var option in accessoryOptions)
+                                        @foreach (var option in VisibleSwapAccessories)
                                         {
                                             <option value="a:@option.AccessoryId">@FormatAccessoryOption(option)</option>
                                         }
@@ -304,15 +305,16 @@ else
                 else
                 {
                     <div class="ppl-swap-panel">
-                        <label for="add-exercise-select">Add to this workout only (your plan is unchanged)</label>
-                        @if (addOptions.Exercises.Count == 0 && addOptions.Accessories.Count == 0)
+                        <GymEquipmentFilter Configured="@(gymProfile is not null)" ShowAll="@showAllAddEquipment" ShowAllChanged="ChangeAddFilter" />
+                        @if (!VisibleAddExercises.Any() && !VisibleAddAccessories.Any())
                         {
-                            <p class="text-muted">Nothing left to add. Create a custom exercise in the exercise library first.</p>
+                            <p class="text-muted">No matching exercises to add. Show all exercises to view other equipment or add a custom exercise in the library.</p>
                         }
                         else
                         {
+                            <label for="add-exercise-select">Add to this workout only</label>
                             <select id="add-exercise-select" class="form-control form-control-sm" @bind="addSelection">
-                                @foreach (var group in addOptions.Exercises.GroupBy(d => d.PrimaryMuscle))
+                                @foreach (var group in VisibleAddExercises.GroupBy(d => d.PrimaryMuscle))
                                 {
                                     <optgroup label="@group.Key">
                                         @foreach (var option in group)
@@ -321,10 +323,10 @@ else
                                         }
                                     </optgroup>
                                 }
-                                @if (addOptions.Accessories.Count > 0)
+                                @if (VisibleAddAccessories.Any())
                                 {
                                     <optgroup label="Your accessories (last weight)">
-                                        @foreach (var option in addOptions.Accessories)
+                                        @foreach (var option in VisibleAddAccessories)
                                         {
                                             <option value="a:@option.AccessoryId">@FormatAccessoryOption(option)</option>
                                         }
@@ -366,11 +368,7 @@ else
     @* ── Finish button ───────────────────────────────────────── *@
     @if (session.Status == WorkoutStatus.InProgress)
     {
-        <div class="workout-finish-action">
-            <button class="btn @(SetsTotal > 0 && SetsDone == SetsTotal ? "btn-success" : "btn-outline") btn-full btn-lg" @onclick="CompleteSession">
-                ✓ Finish Session
-            </button>
-        </div>
+        <FinishWorkoutButton SetsDone="@SetsDone" SetsTotal="@SetsTotal" OnFinish="CompleteSession" />
     }
 }
 
@@ -425,17 +423,50 @@ else
     private int addRepsMin = 10;
     private int addRepsMax = 15;
     private string? addError;
+    private GymEquipmentProfile? gymProfile;
+    private ILookup<string, string>? equipmentByExercise;
+    private bool showAllAddEquipment;
+    private bool showAllSwapEquipment;
+
+    private IEnumerable<ExerciseDefinition> VisibleSwaps => swapOptions.Where(option => FitsGym(option.Equipment, showAllSwapEquipment));
+    private IEnumerable<PplAccessorySwapOption> VisibleSwapAccessories => accessoryOptions.Where(option => FitsGym(option.Equipment, showAllSwapEquipment));
+    private IEnumerable<ExerciseDefinition> VisibleAddExercises => addOptions.Exercises.Where(option => FitsGym(option.Equipment, showAllAddEquipment));
+    private IEnumerable<PplAccessorySwapOption> VisibleAddAccessories => addOptions.Accessories.Where(option => FitsGym(option.Equipment, showAllAddEquipment));
+    private IEnumerable<string> MissingEquipmentExercises => session!.Exercises
+        .Where(exercise => !exercise.Sets.Any(set => set.IsCompleted) && NeedsOtherEquipment(exercise) is not null)
+        .Select(exercise => exercise.ExerciseName)
+        .Distinct();
+
+    private bool FitsGym(string? requirements, bool showAll) => showAll || gymProfile?.CanPerform(requirements) != false;
+
+    private string? NeedsOtherEquipment(PplSessionExercise exercise)
+    {
+        var requirements = equipmentByExercise?[exercise.ExerciseName].Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (requirements is not { Count: 1 }) return null;
+        return gymProfile?.Check(requirements[0]) == GymExerciseAvailability.MissingEquipment ? requirements[0] : null;
+    }
 
     private async Task OpenAddExercise()
     {
         addError = null;
         addOptions = await SwapService.GetAddExerciseOptionsAsync(SessionId);
+        ResetAddSelection();
+        addingExercise = true;
+    }
+
+    private void ChangeAddFilter(bool showAll)
+    {
+        showAllAddEquipment = showAll;
+        ResetAddSelection();
+    }
+
+    private void ResetAddSelection()
+    {
         // Default to core work — the most common add-on.
-        var first = addOptions.Exercises.FirstOrDefault(d => d.PrimaryMuscle == MuscleGroup.Core) ?? addOptions.Exercises.FirstOrDefault();
+        var first = VisibleAddExercises.FirstOrDefault(d => d.PrimaryMuscle == MuscleGroup.Core) ?? VisibleAddExercises.FirstOrDefault();
         addSelection = first is not null
             ? $"d:{first.Id}"
-            : addOptions.Accessories.FirstOrDefault() is { } accessory ? $"a:{accessory.AccessoryId}" : "";
-        addingExercise = true;
+            : VisibleAddAccessories.FirstOrDefault() is { } accessory ? $"a:{accessory.AccessoryId}" : "";
     }
 
     private void CloseAddExercise()
@@ -515,10 +546,21 @@ else
         swapError = null;
         swapOptions = await SwapService.GetSwapOptionsAsync(sessionExerciseId);
         accessoryOptions = await SwapService.GetAccessorySwapOptionsAsync(sessionExerciseId);
-        swapSelection = swapOptions.FirstOrDefault() is { } first
-            ? $"d:{first.Id}"
-            : accessoryOptions.FirstOrDefault() is { } accessory ? $"a:{accessory.AccessoryId}" : "";
+        ResetSwapSelection();
         swapExerciseId = sessionExerciseId;
+    }
+
+    private void ChangeSwapFilter(bool showAll)
+    {
+        showAllSwapEquipment = showAll;
+        ResetSwapSelection();
+    }
+
+    private void ResetSwapSelection()
+    {
+        swapSelection = VisibleSwaps.FirstOrDefault() is { } first
+            ? $"d:{first.Id}"
+            : VisibleSwapAccessories.FirstOrDefault() is { } accessory ? $"a:{accessory.AccessoryId}" : "";
     }
 
     private void CloseSwap()
@@ -566,6 +608,10 @@ else
         // Load once the circuit is interactive; prerender shows the loading state instead of querying twice.
         if (!RendererInfo.IsInteractive) return;
 
+        gymProfile = await Gym.GetAsync();
+        if (gymProfile is not null)
+            equipmentByExercise = (await ExerciseLibrary.GetExercisesAsync())
+                .ToLookup(exercise => exercise.Name, exercise => exercise.Equipment, StringComparer.OrdinalIgnoreCase);
         await LoadSession();
         loading = false;
     }
@@ -662,11 +708,8 @@ else
         await LoadSession();
     }
 
-    private bool confirmSkip;
-
     private async Task SkipSession()
     {
-        confirmSkip = false;
         StopRestTimer();
         await SessionService.SkipSessionAsync(SessionId);
         await LoadSession();

@@ -32,4 +32,7 @@ public sealed class AccessoryUsageSuggestion
 /// One pickable exercise for 5/3/1 accessory work. Key is "a:{accessoryId}" for an existing accessory or
 /// "d:{exerciseDefinitionId}" for a library exercise that has not been logged as an accessory yet.
 /// </summary>
-public sealed record AccessoryExerciseOption(string Key, string Name, bool IsCardio);
+public sealed record AccessoryExerciseOption(string Key, string Name, bool IsCardio)
+{
+    public string? Equipment { get; init; }
+}

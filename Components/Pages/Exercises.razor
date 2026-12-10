@@ -21,7 +21,7 @@
         }
     </div>
 
-    @if (ActiveTab == "library")
+    @if (ActiveTab == "library" && !loading)
     {
         <ExerciseLibraryPanel />
     }

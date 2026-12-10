@@ -1,0 +1,30 @@
+<div class="workout-finish-action">
+    <button type="button" class="btn @(Partial ? "btn-outline" : "btn-success") btn-full btn-lg"
+            disabled="@saving" @onclick="Finish">
+        @(saving ? "Finishing…" : Partial ? $"Finish with {SetsDone} of {SetsTotal} sets logged" : "Finish workout")
+    </button>
+</div>
+
+@code {
+    [Parameter] public int SetsDone { get; set; }
+    [Parameter] public int SetsTotal { get; set; }
+    [Parameter, EditorRequired] public EventCallback OnFinish { get; set; }
+
+    private bool saving;
+    private bool Partial => SetsDone < SetsTotal;
+
+    private async Task Finish()
+    {
+        if (saving) return;
+
+        saving = true;
+        try
+        {
+            await OnFinish.InvokeAsync();
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+}

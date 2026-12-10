@@ -29,6 +29,7 @@ public class AccessoryService(AppDbContext db, ICurrentUserService userContext) 
     {
         var userId = await userContext.GetUserIdAsync();
         return await db.Accessories
+            .Include(a => a.ExerciseDefinition)
             .Where(a => a.IsActive && (a.UserId == null || a.UserId == userId))
             .OrderBy(a => a.Name)
             .ToListAsync();
@@ -271,7 +272,7 @@ public class AccessoryService(AppDbContext db, ICurrentUserService userContext) 
             .ToListAsync();
         var definitions = await db.ExerciseDefinitions.AsNoTracking()
             .Where(d => d.UserId == null || d.UserId == userId)
-            .Select(d => new { d.Id, d.Name })
+            .Select(d => new { d.Id, d.Name, d.Equipment })
             .ToListAsync();
 
         var accessoryByDefinition = accessories
@@ -280,9 +281,9 @@ public class AccessoryService(AppDbContext db, ICurrentUserService userContext) 
             .ToDictionary(g => g.Key, g => g.OrderBy(a => a.UserId == null ? 0 : 1).ThenBy(a => a.Id).First());
 
         return definitions
-            .Select(d => accessoryByDefinition.TryGetValue(d.Id, out var accessory)
+            .Select(d => (accessoryByDefinition.TryGetValue(d.Id, out var accessory)
                 ? new AccessoryExerciseOption($"a:{accessory.Id}", d.Name, accessory.Category == AccessoryCategory.Cardio)
-                : new AccessoryExerciseOption($"d:{d.Id}", d.Name, false))
+                : new AccessoryExerciseOption($"d:{d.Id}", d.Name, false)) with { Equipment = d.Equipment })
             .Concat(accessories
                 .Where(a => a.ExerciseDefinitionId is null)
                 .Select(a => new AccessoryExerciseOption($"a:{a.Id}", a.Name, a.Category == AccessoryCategory.Cardio)))

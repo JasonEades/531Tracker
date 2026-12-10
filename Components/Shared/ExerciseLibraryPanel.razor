@@ -1,5 +1,6 @@
 @inject IExerciseLibraryService Library
 @inject IAccessoryService AccessoryService
+@inject GymEquipmentService Gym
 @inject NavigationManager Nav
 
 @* Exercise catalog plus the user's custom exercises. Hosted on the Exercises hub. *@
@@ -35,20 +36,21 @@
                 </select>
             </div>
         </div>
+        <GymEquipmentFilter Configured="@(gymProfile is not null)" @bind-ShowAll="showAllEquipment" />
     </div>
 
     @if (loading)
     {
         <div class="loading"><div class="spinner"></div></div>
     }
-    else if (exercises.Count == 0)
+    else if (!VisibleExercises.Any())
     {
-        <div class="empty-state"><h3>No matching exercises</h3><p>Try changing your search or filters.</p></div>
+        <div class="empty-state"><h3>No matching exercises</h3><p>Try changing your search or showing all exercises.</p></div>
     }
     else
     {
         <div class="exercise-index">
-            @foreach (var exercise in exercises)
+            @foreach (var exercise in VisibleExercises)
             {
                 var videoUrl = ExerciseHelpVideoLinks.GetWatchUrl(exercise);
                 <div class="exercise-index-row exercise-library-entry">
@@ -59,6 +61,15 @@
                             @if (exercise.UserId is not null)
                             {
                                 <span> · Custom</span>
+                            }
+                            @if (showAllEquipment && gymProfile is not null)
+                            {
+                                <span> · @(gymProfile.Check(exercise.Equipment) switch
+                                {
+                                    GymExerciseAvailability.Available => "Fits your gym",
+                                    GymExerciseAvailability.MissingEquipment => "Needs other equipment",
+                                    _ => "Equipment unverified"
+                                })</span>
                             }
                         </div>
                     </a>
@@ -131,7 +142,9 @@
         <div class="flex gap-1">
             <div class="form-group flex-1">
                 <label class="form-label" for="custom-equipment">Equipment</label>
-                <input id="custom-equipment" class="form-control" maxlength="100" @bind="customEquipment" />
+                <input id="custom-equipment" class="form-control" maxlength="100" @bind="customEquipment"
+                       placeholder="Dumbbells, flat bench" aria-describedby="custom-equipment-hint" />
+                <p id="custom-equipment-hint" class="option-hint">Use equipment names from Settings. Separate required items with commas and alternatives with “or”. Enter Bodyweight when no gear is needed.</p>
             </div>
             <div class="form-group flex-1">
                 <label class="form-label" for="custom-movement">Movement type</label>
@@ -161,6 +174,10 @@
     private List<ExerciseDefinition> allExercises = [];
     private List<Accessory> legacyAccessories = [];
     private List<string> equipmentOptions = [];
+    private GymEquipmentProfile? gymProfile;
+    private bool showAllEquipment;
+    private IEnumerable<ExerciseDefinition> VisibleExercises => exercises.Where(exercise =>
+        showAllEquipment || gymProfile?.CanPerform(exercise.Equipment) != false);
     private string search = string.Empty;
     private string? muscleFilter;
     private string equipmentFilter = string.Empty;
@@ -180,6 +197,7 @@
         // Load once the circuit is interactive; prerender shows the loading state instead of querying twice.
         if (!RendererInfo.IsInteractive) return;
 
+        gymProfile = await Gym.GetAsync();
         allExercises = await Library.GetExercisesAsync();
         equipmentOptions = allExercises.Select(exercise => exercise.Equipment)
             .Where(value => !string.IsNullOrWhiteSpace(value))
@@ -192,7 +210,7 @@
     }
 
     private IEnumerable<Accessory> FilteredLegacy =>
-        string.IsNullOrEmpty(muscleFilter) && string.IsNullOrEmpty(equipmentFilter)
+        (gymProfile is null || showAllEquipment) && string.IsNullOrEmpty(muscleFilter) && string.IsNullOrEmpty(equipmentFilter)
             ? legacyAccessories.Where(a => string.IsNullOrWhiteSpace(search) || a.Name.Contains(search.Trim(), StringComparison.OrdinalIgnoreCase))
             : [];
 

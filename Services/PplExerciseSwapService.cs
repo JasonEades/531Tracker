@@ -45,7 +45,10 @@ public sealed record PplAddExerciseRequest(PplAddExerciseSource Source, int Sour
 
 public sealed record PplAddExerciseOptions(List<ExerciseDefinition> Exercises, List<PplAccessorySwapOption> Accessories);
 
-public sealed record PplAccessorySwapOption(int AccessoryId, string Name, double? LastWeight, int? LastReps, DateTime? LastUsed, bool LikelyMatch);
+public sealed record PplAccessorySwapOption(int AccessoryId, string Name, double? LastWeight, int? LastReps, DateTime? LastUsed, bool LikelyMatch)
+{
+    public string? Equipment { get; init; }
+}
 
 public class PplExerciseSwapService(
     AppDbContext db,
@@ -120,7 +123,10 @@ public class PplExerciseSwapService(
                 latest.TryGetValue(a.Id, out var last);
                 var likely = ExerciseNameMatcher.Score(exercise.ExerciseName, a.Name) >= ExerciseNameMatcher.SuggestThreshold;
                 return new PplAccessorySwapOption(a.Id, a.Name, lastPpl?.Weight ?? last?.Weight,
-                    lastPpl is null ? last?.Reps : lastPpl.LoggedReps, lastPpl?.OccurredOn ?? last?.LastUsed, likely);
+                    lastPpl is null ? last?.Reps : lastPpl.LoggedReps, lastPpl?.OccurredOn ?? last?.LastUsed, likely)
+                {
+                    Equipment = a.ExerciseDefinition?.Equipment
+                };
             })
             .OrderByDescending(o => o.LikelyMatch)
             .ThenByDescending(o => o.LastUsed.HasValue)
