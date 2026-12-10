@@ -25,7 +25,7 @@ public interface IPplSessionService
     /// <summary>Appends an extra volume set to an open session exercise, copying the last set's target reps and weight.</summary>
     Task<PplSessionSet?> AddSetAsync(int sessionExerciseId);
     Task SetStartingWeightAsync(int exerciseSlotId, double weight);
-    /// <summary>Sets the bar used for plate loading (null = default bar) and remembers it for the plan exercise.</summary>
+    /// <summary>Sets equipment for plate loading (null = automatic) and remembers the choice for the plan exercise.</summary>
     Task SetExerciseBarAsync(int sessionExerciseId, int? barId);
     Task<List<PplSession>> GetSessionHistoryAsync(int programId, int take = 30);
     /// <summary>
@@ -65,7 +65,7 @@ public class PplSessionService(AppDbContext db, ICurrentUserService userContext)
     public async Task<PplSession?> GetSessionWithDetailsAsync(int sessionId)
     {
         var userId = await userContext.GetUserIdAsync();
-        return await db.PplSessions
+        var session = await db.PplSessions
             .Include(s => s.Program)
             .Include(s => s.DayTemplate)
             .Include(s => s.Week)
@@ -73,8 +73,14 @@ public class PplSessionService(AppDbContext db, ICurrentUserService userContext)
                 .ThenInclude(e => e.ExerciseSlot)
                     .ThenInclude(s => s!.Lift)
             .Include(s => s.Exercises)
+                .ThenInclude(e => e.ExerciseSlot)
+                    .ThenInclude(s => s!.ExerciseDefinition)
+            .Include(s => s.Exercises)
                 .ThenInclude(e => e.Sets.OrderBy(s => s.SetNumber))
             .FirstOrDefaultAsync(s => s.Id == sessionId && s.Program.UserId == userId);
+        if (session is not null)
+            await ResolveDefaultLoadingTypesAsync(userId, session.Exercises);
+        return session;
     }
 
     public async Task StartSessionAsync(int sessionId)
@@ -148,9 +154,13 @@ public class PplSessionService(AppDbContext db, ICurrentUserService userContext)
                 .ThenInclude(e => e.Sets)
             .Include(s => s.Exercises)
                 .ThenInclude(e => e.ExerciseSlot)
+                    .ThenInclude(s => s!.ExerciseDefinition)
             .FirstOrDefaultAsync(s => s.Id == sessionId && s.Program.UserId == userId);
         if (session is not null)
         {
+            var usesAutomaticEquipment = session.Exercises.Where(e => e.BarId is null && !e.EffectiveIsBodyweight
+                && e.Sets.Any(s => s.IsCompleted || s.ActualReps != null || s.ActualWeight != null)).ToList();
+            await CaptureAutomaticEquipmentAsync(userId, usesAutomaticEquipment);
             session.Status = WorkoutStatus.Completed;
             session.CompletedAt = DateTime.UtcNow;
             foreach (var exercise in session.Exercises)
@@ -219,10 +229,13 @@ public class PplSessionService(AppDbContext db, ICurrentUserService userContext)
                 .ThenInclude(e => e.Sets)
             .Include(s => s.SessionExercise)
                 .ThenInclude(e => e.ExerciseSlot)
+                    .ThenInclude(s => s!.ExerciseDefinition)
             .FirstOrDefaultAsync(s => s.Id == setId && s.SessionExercise.Session.Program.UserId == userId);
         if (set is not null)
         {
             var exercise = set.SessionExercise;
+            if (exercise.BarId is null && (isCompleted || actualReps.HasValue) && !exercise.EffectiveIsBodyweight)
+                await CaptureAutomaticEquipmentAsync(userId, [exercise]);
             if (weightEdited && actualWeight is double weight && !exercise.EffectiveIsBodyweight)
             {
                 foreach (var target in IncludingRemainingSets(set))
@@ -538,13 +551,101 @@ public class PplSessionService(AppDbContext db, ICurrentUserService userContext)
             .FirstOrDefaultAsync(e => e.Id == sessionExerciseId && e.Session.Program.UserId == userId)
             ?? throw new InvalidOperationException("Exercise was not found.");
         if (barId is int id && !await db.Bars.AnyAsync(b => b.Id == id && b.UserId == userId))
-            throw new InvalidOperationException("The selected bar is unavailable.");
+            throw new InvalidOperationException("The selected equipment is unavailable.");
 
         exercise.BarId = barId;
         // Remember the bar for future sessions of the plan exercise, but not for a one-off swap or added exercise.
         if (exercise.ExerciseSlot is not null && !exercise.IsOneOffSwap)
             exercise.ExerciseSlot.BarId = barId;
         await db.SaveChangesAsync();
+    }
+
+    private Task<int?> GetDefaultBarIdAsync(string userId) => db.Bars
+        .Where(b => b.UserId == userId && b.LoadingType == LoadingType.Barbell)
+        .OrderByDescending(b => b.IsDefault).ThenBy(b => b.Weight).ThenBy(b => b.Id)
+        .Select(b => (int?)b.Id).FirstOrDefaultAsync();
+
+    private async Task CaptureAutomaticEquipmentAsync(string userId, IReadOnlyCollection<PplSessionExercise> exercises)
+    {
+        if (exercises.Count == 0) return;
+
+        await ResolveDefaultLoadingTypesAsync(userId, exercises);
+        if (exercises.All(e => e.DefaultLoadingType is null))
+        {
+            var defaultBarId = await GetDefaultBarIdAsync(userId);
+            foreach (var exercise in exercises)
+                exercise.BarId = defaultBarId;
+            return;
+        }
+
+        var bars = await PlateCalculatorService.GetBarsForUserAsync(db, userId);
+        foreach (var exercise in exercises)
+            exercise.BarId = bars.FirstOrDefault(b => b.LoadingType == exercise.DefaultLoadingType)?.Id ?? bars[0].Id;
+    }
+
+    private async Task ResolveDefaultLoadingTypesAsync(string userId, IEnumerable<PplSessionExercise> exercises)
+    {
+        var needsCatalogMatch = new List<PplSessionExercise>();
+        foreach (var exercise in exercises.Where(e => !e.EffectiveIsBodyweight))
+        {
+            var definition = exercise.IsOneOffSwap ? null : exercise.ExerciseSlot?.ExerciseDefinition;
+            exercise.DefaultLoadingType = ExerciseLoadingDefaults.For(exercise.ExerciseName, definition?.Equipment);
+            if (exercise.DefaultLoadingType is null && definition is null)
+                needsCatalogMatch.Add(exercise);
+        }
+        if (needsCatalogMatch.Count == 0) return;
+
+        var names = needsCatalogMatch.Select(e => e.ExerciseName.Trim().ToLowerInvariant()).Distinct().ToList();
+        var matches = await db.ExerciseDefinitions.AsNoTracking()
+            .Where(d => (d.UserId == null || d.UserId == userId) && names.Contains(d.Name.Trim().ToLower()))
+            .OrderByDescending(d => d.UserId != null).ThenBy(d => d.Id)
+            .Select(d => new { d.Name, d.Equipment })
+            .ToListAsync();
+        var catalog = matches.ToLookup(d => d.Name.Trim(), d => d.Equipment, StringComparer.OrdinalIgnoreCase);
+        foreach (var exercise in needsCatalogMatch)
+            exercise.DefaultLoadingType = ExerciseLoadingDefaults.For(exercise.ExerciseName, catalog[exercise.ExerciseName.Trim()].FirstOrDefault());
+    }
+
+    internal static PplSessionExercise CreatePlannedExercise(PplExerciseSlot slot, int order,
+        double? weight, int? barId)
+    {
+        var exercise = new PplSessionExercise
+        {
+            ExerciseSlot = slot,
+            ExerciseName = slot.ExerciseName,
+            TargetSets = slot.TargetSets,
+            RepsMin = slot.RepsMin,
+            RepsMax = slot.RepsMax,
+            SuggestedWeight = weight,
+            BarId = slot.IsBodyweight ? null : barId,
+            OrderInSession = order
+        };
+        for (var i = 1; i <= slot.TargetSets; i++)
+            exercise.Sets.Add(new PplSessionSet { SetNumber = i, TargetReps = slot.RepsMax });
+        return exercise;
+    }
+
+    internal static async Task<Dictionary<string, int?>> FindPreviousBarsAsync(
+        AppDbContext db, string userId, PplSession beforeSession, IEnumerable<string> exerciseNames)
+    {
+        var names = exerciseNames.Select(n => n.Trim().ToLowerInvariant()).Distinct().ToList();
+        var result = new Dictionary<string, int?>(StringComparer.OrdinalIgnoreCase);
+        if (names.Count == 0) return result;
+
+        var date = beforeSession.OccurredOn;
+        var id = beforeSession.Id;
+        var previous = await db.PplSessionExercises.AsNoTracking()
+            .Where(e => e.Session.Program.UserId == userId && !e.Session.IsSkipped
+                && (e.Session.OccurredOn < date || (e.Session.OccurredOn == date && e.PplSessionId < id))
+                && names.Contains(e.ExerciseName.Trim().ToLower())
+                && e.Sets.Any(s => s.IsCompleted || (e.Session.Status == WorkoutStatus.Completed
+                    && (s.ActualReps != null || s.ActualWeight != null))))
+            .OrderByDescending(e => e.Session.OccurredOn).ThenByDescending(e => e.PplSessionId).ThenByDescending(e => e.Id)
+            .Select(e => new { e.ExerciseName, BarId = e.Bar!.UserId == userId ? e.BarId : null })
+            .ToListAsync();
+        foreach (var exercise in previous)
+            result.TryAdd(exercise.ExerciseName.Trim(), exercise.BarId);
+        return result;
     }
 
     public async Task<List<PplSession>> GetSessionHistoryAsync(int programId, int take = 30)

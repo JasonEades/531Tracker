@@ -229,6 +229,8 @@ public class PplProgramService(
         var catalogByName = await db.ExerciseDefinitions
             .Where(definition => definition.UserId == null)
             .ToDictionaryAsync(definition => definition.Name, StringComparer.OrdinalIgnoreCase);
+        if (program.IsUpperLower)
+            await PplUpperLowerExerciseCarryover.AddLoggedExercisesAsync(db, userId, templates);
         var profile = await estimatedStrength.GetProfileAsync(userId);
         var weightHistory = await PplWeightHistory.LoadAsync(db, userId);
         var startingWeights = new List<(PplExerciseSlot Slot, PplWeightSuggestion Weight)>();
@@ -607,6 +609,8 @@ public class PplProgramService(
 
         var previousWeights = await PplSessionService.FindPreviousWorkingWeightsAsync(db, userId, programId,
             session.Id, session.OccurredOn, slots.Where(s => !s.IsBodyweight).Select(s => s.ExerciseName));
+        var previousBars = await PplSessionService.FindPreviousBarsAsync(db, userId, session,
+            slots.Where(s => !s.IsBodyweight).Select(s => s.ExerciseName));
 
         var order = 1;
         foreach (var slot in slots)
@@ -615,30 +619,8 @@ public class PplProgramService(
             var suggestedWeight = previous?.ProgressionSet is not null
                 ? Math.Min(previous.Weight + PplSessionService.ProgressionStep, PplSessionService.MaxWeight)
                 : previous?.Weight ?? slot.CurrentWeight;
-            var exercise = new PplSessionExercise
-            {
-                PplSessionId = session.Id,
-                PplExerciseSlotId = slot.Id,
-                ExerciseName = slot.ExerciseName,
-                TargetSets = slot.TargetSets,
-                RepsMin = slot.RepsMin,
-                RepsMax = slot.RepsMax,
-                SuggestedWeight = suggestedWeight,
-                BarId = slot.BarId,
-                OrderInSession = order++
-            };
-            db.PplSessionExercises.Add(exercise);
-            await db.SaveChangesAsync();
-
-            for (int i = 1; i <= slot.TargetSets; i++)
-            {
-                db.PplSessionSets.Add(new PplSessionSet
-                {
-                    PplSessionExerciseId = exercise.Id,
-                    SetNumber = i,
-                    TargetReps = slot.RepsMax
-                });
-            }
+            session.Exercises.Add(PplSessionService.CreatePlannedExercise(slot, order++, suggestedWeight,
+                slot.BarId ?? previousBars.GetValueOrDefault(slot.ExerciseName)));
         }
 
         await db.SaveChangesAsync();
@@ -752,6 +734,7 @@ public class PplProgramService(
             Slot(push, 4, "Lateral Raise", MuscleGroup.Shoulders, 3, 12, 15, inc: 2.5),
             Slot(push, 5, "Tricep Pushdown", MuscleGroup.Triceps, 3, 10, 15, inc: 2.5),
             Slot(push, 6, "Overhead Tricep Ext", MuscleGroup.Triceps, 3, 10, 15, inc: 2.5),
+            Slot(push, 7, "Cable Fly", MuscleGroup.Chest, 3, 12, 15, inc: 2.5),
         ];
 
         var pull = new PplDayTemplate { DayType = PplDayType.Pull, OrderInWeek = 2, Name = "Pull — Back and Biceps" };
@@ -759,10 +742,11 @@ public class PplProgramService(
         [
             Slot(pull, 1, "Weighted Pull-ups", MuscleGroup.Back, 4, 6, 10, inc: 2.5),
             Slot(pull, 2, "Lat Pulldown", MuscleGroup.Back, 3, 8, 12, inc: 2.5),
-            Slot(pull, 3, "Chest-Supported Row", MuscleGroup.Back, 3, 8, 12, inc: 2.5),
+            Slot(pull, 3, "Barbell Row", MuscleGroup.Back, 4, 5, 8),
             Slot(pull, 4, "Face Pulls", MuscleGroup.RearDelts, 3, 12, 20, inc: 2.5),
             Slot(pull, 5, "Dumbbell Curl", MuscleGroup.Biceps, 3, 10, 15, inc: 2.5),
             Slot(pull, 6, "Incline DB Curl", MuscleGroup.Biceps, 3, 10, 15, inc: 2.5),
+            Slot(pull, 7, "Barbell Curl", MuscleGroup.Biceps, 3, 8, 10),
         ];
 
         var legs = new PplDayTemplate { DayType = PplDayType.Legs, OrderInWeek = 3, Name = "Legs — Squat Focus" };
@@ -779,9 +763,9 @@ public class PplProgramService(
         upper.ExerciseSlots =
         [
             Slot(upper, 1, "Overhead Press", MuscleGroup.Shoulders, 3, 5, 8),
-            Slot(upper, 2, "Incline DB Press", MuscleGroup.Chest, 3, 8, 12, inc: 2.5),
+            Slot(upper, 2, "Incline Barbell Bench", MuscleGroup.Chest, 3, 8, 10),
             Slot(upper, 3, "Cable Row", MuscleGroup.Back, 3, 8, 12, inc: 2.5),
-            Slot(upper, 4, "Chin-Ups", MuscleGroup.Back, 3, 6, 10, inc: 0, bodyweight: true),
+            Slot(upper, 4, "T-Bar Row", MuscleGroup.Back, 3, 8, 12),
             Slot(upper, 5, "Tricep Dips", MuscleGroup.Triceps, 3, 8, 12, inc: 0, bodyweight: true),
             Slot(upper, 6, "Hammer Curl", MuscleGroup.Biceps, 2, 10, 15, inc: 2.5),
         ];

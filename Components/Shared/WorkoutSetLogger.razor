@@ -45,7 +45,7 @@ else
     [Parameter] public bool IsLogged { get; set; }
     [Parameter] public bool ReadOnly { get; set; }
     [Parameter] public bool Focus { get; set; }
-    [Parameter] public double? BarWeight { get; set; }
+    [Parameter] public Bar? Equipment { get; set; }
     [Parameter] public IEnumerable<PlateInventory>? PlateInventory { get; set; }
     [Parameter, EditorRequired] public EventCallback<Entry> OnSave { get; set; }
     [Parameter] public EventCallback OnRemove { get; set; }
@@ -104,35 +104,49 @@ else
         {
             <p class="set-error" role="alert">@error</p>
         }
-        @if (!Bodyweight && PlateInventory is not null && BarWeight is double bar
-             && inputWeight is double load && double.IsFinite(load) && load >= bar
+        @if (!Bodyweight && Equipment is { } bar
+             && inputWeight is double load && double.IsFinite(load) && load >= bar.Weight
              && (MaxWeight is not double maximum || load <= maximum))
         {
-            var plates = PlateCalculatorService.CalculatePlates(load, bar, PlateInventory);
-            <div class="set-plates">
-                <p class="set-reference">Plates per side</p>
-                @if (plates.Count > 0)
-                {
-                    var loadedWeight = bar + 2 * plates.Sum(plate => plate.PlateWeight * plate.CountPerSide);
-                    <div class="plate-chips-inline" role="group" aria-label="Plates per side for @load lb">
-                        @foreach (var plate in plates)
-                        {
-                            @for (var i = 0; i < plate.CountPerSide; i++)
-                            {
-                                <span class="plate-chip-sm @PlateTone.For(plate.PlateWeight)">@plate.PlateWeight.ToString("0.##")</span>
-                            }
-                        }
+            @if (bar.LoadingType == LoadingType.Dumbbell)
+            {
+                <div class="set-plates">
+                    <p class="set-reference">Dumbbell weight</p>
+                    <div class="plate-chips-inline">
+                        <span class="plate-chip-sm @PlateTone.For(load)">@load.ToString("0.##")</span>
                     </div>
-                    @if (Math.Abs(loadedWeight - load) > 0.001)
+                </div>
+            }
+            else if (PlateInventory is not null)
+            {
+                var plates = PlateCalculatorService.CalculatePlates(load, bar, PlateInventory);
+                <div class="set-plates">
+                    <p class="set-reference">@bar.PlateLoadingLabel</p>
+                    @if (plates.Count > 0)
                     {
-                        <p class="set-reference">These plates load @loadedWeight.ToString("0.##") lb total.</p>
+                        var loadedWeight = PlateCalculatorService.GetLoadedWeight(bar, plates);
+                        <div class="plate-chips-inline" role="group" aria-label="@bar.PlateLoadingLabel for @load lb">
+                            @foreach (var plate in plates)
+                            {
+                                @for (var i = 0; i < plate.CountPerSide; i++)
+                                {
+                                    <span class="plate-chip-sm @PlateTone.For(plate.PlateWeight)">@plate.PlateWeight.ToString("0.##")</span>
+                                }
+                            }
+                        </div>
+                        @if (Math.Abs(loadedWeight - load) > 0.001)
+                        {
+                            <p class="set-reference">These plates load @loadedWeight.ToString("0.##") lb total.</p>
+                        }
                     }
-                }
-                else
-                {
-                    <p class="set-reference">@(load == bar ? "Empty bar" : "No plates available for this load.")</p>
-                }
-            </div>
+                    else
+                    {
+                        <p class="set-reference">@(load == bar.Weight
+                            ? (bar.IsPreset ? "No plates needed." : "Empty bar")
+                            : "No plates available for this load.")</p>
+                    }
+                </div>
+            }
         }
         @if (IsLogged || OnRemove.HasDelegate)
         {

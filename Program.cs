@@ -290,6 +290,7 @@ using (var scope = app.Services.CreateScope())
     var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
 
     await db.Database.MigrateAsync();
+    await PplUpperLowerExerciseCarryover.BackfillAsync(db);
 
     // Ensure all existing users are enabled (fixes rows defaulted to 0 by migration)
     var disabledUsers = db.Users.Where(u => !u.IsEnabled).ToList();

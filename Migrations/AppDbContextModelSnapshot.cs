@@ -501,6 +501,9 @@ namespace FiveThreeOneTracker.Migrations
                     b.Property<bool>("IsDefault")
                         .HasColumnType("boolean");
 
+                    b.Property<int>("LoadingType")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("text");
@@ -514,6 +517,10 @@ namespace FiveThreeOneTracker.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("UserId");
+
+                    b.HasIndex("UserId", "LoadingType")
+                        .IsUnique()
+                        .HasFilter("\"LoadingType\" <> 0");
 
                     b.ToTable("Bars");
                 });
@@ -1852,6 +1859,9 @@ namespace FiveThreeOneTracker.Migrations
                         .IsRequired()
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
+
+                    b.Property<bool>("NeedsUpperLowerExerciseBackfill")
+                        .HasColumnType("boolean");
 
                     b.Property<string>("Notes")
                         .HasMaxLength(500)

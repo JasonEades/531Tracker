@@ -84,7 +84,7 @@ public class UserInitService(AppDbContext db, IEstimatedStrengthService estimate
             }
         }
 
-        var hasBars = await db.Bars.AnyAsync(b => b.UserId == userId);
+        var hasBars = await db.Bars.AnyAsync(b => b.UserId == userId && b.LoadingType == LoadingType.Barbell);
         if (!hasBars)
         {
             var orphanedBars = canClaimLegacyData

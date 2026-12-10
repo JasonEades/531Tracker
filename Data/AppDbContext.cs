@@ -165,6 +165,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
         modelBuilder.Entity<Bar>(entity =>
         {
             entity.HasIndex(e => e.UserId);
+            entity.HasIndex(e => new { e.UserId, e.LoadingType }).IsUnique()
+                  .HasFilter("\"LoadingType\" <> 0");
         });
 
         modelBuilder.Entity<UserProtocol>(entity =>
@@ -206,6 +208,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
         });
 
         modelBuilder.Entity<WorkoutPushKey>().Property(key => key.Id).ValueGeneratedNever();
+
+        modelBuilder.Entity<PplProgram>().Property(p => p.NeedsUpperLowerExerciseBackfill);
 
         modelBuilder.Entity<PplDayTemplate>(entity =>
         {

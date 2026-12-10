@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations.Schema;
 
 namespace FiveThreeOneTracker.Models;
 
@@ -45,9 +46,12 @@ public class PplSessionExercise
 
     public int OrderInSession { get; set; }
 
-    /// <summary>Bar used for plate loading in this session. Null = the user's default bar.</summary>
+    /// <summary>Selected equipment or the equipment captured when logging a set.</summary>
     public int? BarId { get; set; }
     public Bar? Bar { get; set; }
+
+    [NotMapped]
+    public LoadingType? DefaultLoadingType { get; set; }
 
     public bool IsCompleted => Sets.Count > 0 && Sets.All(s => s.IsCompleted);
 

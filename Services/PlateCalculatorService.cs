@@ -31,6 +31,12 @@ public class PlateCalculatorService(AppDbContext db, ICurrentUserService userCon
     {
         [45] = 4, [35] = 2, [25] = 4, [15] = 2, [10] = 4, [5] = 4, [2.5] = 2
     };
+    private static readonly (LoadingType Type, string Name)[] EquipmentPresets =
+    [
+        (LoadingType.Dumbbell, "Dumbell"),
+        (LoadingType.TwoHornMachine, "Machine - 0lbs - 2 weight horns"),
+        (LoadingType.OneHornMachine, "Machine - 0lbs - 1 weight horn")
+    ];
 
     public async Task<UserEquipment> GetEquipmentAsync()
     {
@@ -95,20 +101,33 @@ public class PlateCalculatorService(AppDbContext db, ICurrentUserService userCon
         }
     }
 
-    public async Task<List<Bar>> GetBarsAsync()
-    {
-        var userId = await userContext.GetUserIdAsync();
-        var bars = await db.Bars.Where(b => b.UserId == userId).OrderByDescending(b => b.IsDefault).ThenBy(b => b.Weight).ToListAsync();
+    public async Task<List<Bar>> GetBarsAsync() => await GetBarsForUserAsync(db, await userContext.GetUserIdAsync());
 
-        if (bars.Count == 0)
+    internal static async Task<List<Bar>> GetBarsForUserAsync(AppDbContext db, string userId)
+    {
+        var userBars = db.Bars.Where(b => b.UserId == userId)
+            .OrderBy(b => b.LoadingType).ThenByDescending(b => b.IsDefault).ThenBy(b => b.Weight).ThenBy(b => b.Id);
+        var bars = await userBars.ToListAsync();
+
+        if (bars.All(b => b.IsPreset))
         {
             var defaultBar = new Bar { UserId = userId, Name = "Standard Olympic", Weight = 45, IsDefault = true };
             db.Bars.Add(defaultBar);
             await db.SaveChangesAsync();
-            bars.Add(defaultBar);
+            bars.Insert(0, defaultBar);
         }
 
-        return bars;
+        var missingPresets = EquipmentPresets.Where(preset => bars.All(b => b.LoadingType != preset.Type)).ToList();
+        foreach (var (type, name) in missingPresets)
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO "Bars" ("UserId", "Name", "Weight", "IsDefault", "LoadingType")
+                VALUES ({userId}, {name}, 0, FALSE, {(int)type})
+                ON CONFLICT ("UserId", "LoadingType") WHERE "LoadingType" <> 0 DO NOTHING
+                """);
+        }
+
+        return missingPresets.Count > 0 ? await userBars.ToListAsync() : bars;
     }
 
     public async Task<Bar> GetDefaultBarAsync()
@@ -120,7 +139,7 @@ public class PlateCalculatorService(AppDbContext db, ICurrentUserService userCon
     public async Task<Bar> AddBarAsync(string name, double weight)
     {
         var userId = await userContext.GetUserIdAsync();
-        var hasAny = await db.Bars.AnyAsync(b => b.UserId == userId);
+        var hasAny = await db.Bars.AnyAsync(b => b.UserId == userId && b.LoadingType == LoadingType.Barbell);
         var bar = new Bar { UserId = userId, Name = name, Weight = weight, IsDefault = !hasAny };
         db.Bars.Add(bar);
         await db.SaveChangesAsync();
@@ -131,7 +150,7 @@ public class PlateCalculatorService(AppDbContext db, ICurrentUserService userCon
     {
         var userId = await userContext.GetUserIdAsync();
         var bar = await db.Bars
-            .FirstOrDefaultAsync(b => b.Id == barId && b.UserId == userId);
+            .FirstOrDefaultAsync(b => b.Id == barId && b.UserId == userId && b.LoadingType == LoadingType.Barbell);
         if (bar is not null)
         {
             bar.Name = name;
@@ -144,7 +163,7 @@ public class PlateCalculatorService(AppDbContext db, ICurrentUserService userCon
     {
         var userId = await userContext.GetUserIdAsync();
         var bar = await db.Bars
-            .FirstOrDefaultAsync(b => b.Id == barId && b.UserId == userId);
+            .FirstOrDefaultAsync(b => b.Id == barId && b.UserId == userId && b.LoadingType == LoadingType.Barbell);
         if (bar is null) return;
 
         var wasDefault = bar.IsDefault;
@@ -153,7 +172,8 @@ public class PlateCalculatorService(AppDbContext db, ICurrentUserService userCon
 
         if (wasDefault)
         {
-            var remaining = await db.Bars.Where(b => b.UserId == userId).OrderBy(b => b.Id).FirstOrDefaultAsync();
+            var remaining = await db.Bars.Where(b => b.UserId == userId && b.LoadingType == LoadingType.Barbell)
+                .OrderBy(b => b.Id).FirstOrDefaultAsync();
             if (remaining is not null)
             {
                 remaining.IsDefault = true;
@@ -166,10 +186,10 @@ public class PlateCalculatorService(AppDbContext db, ICurrentUserService userCon
     {
         var userId = await userContext.GetUserIdAsync();
         var requestedBar = await db.Bars
-            .FirstOrDefaultAsync(b => b.Id == barId && b.UserId == userId);
+            .FirstOrDefaultAsync(b => b.Id == barId && b.UserId == userId && b.LoadingType == LoadingType.Barbell);
         if (requestedBar is null) return;
 
-        var bars = await db.Bars.Where(b => b.UserId == userId).ToListAsync();
+        var bars = await db.Bars.Where(b => b.UserId == userId && b.LoadingType == LoadingType.Barbell).ToListAsync();
         foreach (var bar in bars)
             bar.IsDefault = bar.Id == requestedBar.Id;
         await db.SaveChangesAsync();
@@ -183,22 +203,26 @@ public class PlateCalculatorService(AppDbContext db, ICurrentUserService userCon
     }
 
     public static List<PlateLoadingResult> CalculatePlates(double targetWeight, double barWeight, IEnumerable<PlateInventory> inventory)
+        => CalculatePlates(targetWeight, new Bar { Weight = barWeight }, inventory);
+
+    public static List<PlateLoadingResult> CalculatePlates(double targetWeight, Bar bar, IEnumerable<PlateInventory> inventory)
     {
         var results = new List<PlateLoadingResult>();
 
-        var remaining = targetWeight - barWeight;
-        if (remaining <= 0)
+        var sides = bar.LoadingSides;
+        var remaining = targetWeight - bar.Weight;
+        if (sides == 0 || remaining <= 0 || !double.IsFinite(remaining))
             return results;
 
-        var perSide = remaining / 2.0;
+        var perSide = remaining / sides;
 
         foreach (var plate in inventory.OrderByDescending(p => p.Weight))
         {
-            if (plate.PairsAvailable <= 0 || plate.Weight > perSide)
+            if (plate.PairsAvailable <= 0 || plate.Weight <= 0 || plate.Weight > perSide)
                 continue;
 
-            var count = (int)(perSide / plate.Weight);
-            count = Math.Min(count, plate.PairsAvailable);
+            var available = plate.PairsAvailable * 2L / sides;
+            var count = (int)Math.Min(perSide / plate.Weight, Math.Min(available, int.MaxValue));
 
             if (count > 0)
             {
@@ -213,4 +237,7 @@ public class PlateCalculatorService(AppDbContext db, ICurrentUserService userCon
 
         return results;
     }
+
+    public static double GetLoadedWeight(Bar bar, IEnumerable<PlateLoadingResult> plates)
+        => bar.Weight + bar.LoadingSides * plates.Sum(plate => plate.PlateWeight * plate.CountPerSide);
 }

@@ -246,22 +246,22 @@ else
                     <div class="ppl-bar-row">
                         @if (barPickerExerciseId == exercise.Id)
                         {
-                            <select id="bar-@exercise.Id" class="form-control form-control-sm" aria-label="Bar for @exercise.ExerciseName" value="@(exercise.BarId ?? 0)"
+                            <select id="bar-@exercise.Id" class="form-control form-control-sm" aria-label="Equipment for @exercise.ExerciseName" value="@(exercise.BarId ?? 0)"
                                     @onchange="e => OnExerciseBarSelected(exercise, e)">
-                                <option value="0">Default — @(defaultBar?.Name ?? "Bar") (@FormatPlate(defaultBar?.Weight ?? 45) lbs)</option>
-                                @foreach (var bar in bars.Where(b => !b.IsDefault))
+                                <option value="0">Automatic (@DefaultEquipmentFor(exercise).DisplayName)</option>
+                                @foreach (var bar in bars)
                                 {
-                                    <option value="@bar.Id">@bar.Name (@FormatPlate(bar.Weight) lbs)</option>
+                                    <option value="@bar.Id">@bar.DisplayName</option>
                                 }
                             </select>
                             <button class="btn btn-ghost btn-sm" @onclick="() => barPickerExerciseId = null">Done</button>
                         }
                         else
                         {
-                            <span class="ppl-bar-label">Bar: <strong>@exerciseBar.Name</strong> (@FormatPlate(exerciseBar.Weight) lbs)</span>
+                            <span class="ppl-bar-label">Equipment <strong>@exerciseBar.DisplayName</strong></span>
                             @if (session.Status != WorkoutStatus.Completed)
                             {
-                                <button class="btn btn-ghost btn-sm" @onclick="() => barPickerExerciseId = exercise.Id">Change bar</button>
+                                <button class="btn btn-ghost btn-sm" @onclick="() => barPickerExerciseId = exercise.Id">Change equipment</button>
                             }
                         }
                     </div>
@@ -514,7 +514,10 @@ else
     }
 
     private Bar BarFor(PplSessionExercise exercise) =>
-        bars.FirstOrDefault(b => b.Id == exercise.BarId)
+        bars.FirstOrDefault(b => b.Id == exercise.BarId) ?? DefaultEquipmentFor(exercise);
+
+    private Bar DefaultEquipmentFor(PplSessionExercise exercise) =>
+        bars.FirstOrDefault(b => b.LoadingType == exercise.DefaultLoadingType)
         ?? defaultBar
         ?? new Bar { Name = "Standard Olympic", Weight = 45 };
 
@@ -746,7 +749,7 @@ else
                                  Target="@($"Target {set.TargetReps} reps")" Weight="@weight"
                                  Reps="@(readOnly ? set.ActualReps : set.ActualReps ?? set.TargetReps)" Bodyweight="@bodyweight"
                                  MaxWeight="@PplSessionService.MaxWeight" MaxReps="@PplSessionService.MaxReps"
-                                 HistoryForWeight="History" BarWeight="@(bodyweight ? null : BarFor(exercise).Weight)" Focus="@focus"
+                                 HistoryForWeight="History" Equipment="@(bodyweight ? null : BarFor(exercise))" Focus="@focus"
                                  PlateInventory="@plateEquipment?.Plates"
                                  IsLogged="@set.IsCompleted" ReadOnly="@readOnly" OnRemove="remove"
                                  OnSave="entry => SaveSet(exercise, set, entry)" />;
@@ -889,8 +892,5 @@ else
         MuscleGroup.Back  or MuscleGroup.Biceps  or MuscleGroup.RearDelts => "badge-pull",
         _ => "badge-legs"
     };
-
-    private static string FormatPlate(double w) =>
-        w == (int)w ? ((int)w).ToString() : w.ToString("0.#");
 
 }

@@ -32,7 +32,12 @@ public sealed class PplUpperLowerTests
         Assert.Equal(
             [PplDayType.Push, PplDayType.Pull, PplDayType.Legs, PplDayType.Upper, PplDayType.Lower],
             defaultDays.Select(d => d.DayType));
-        Assert.Equal([6, 6, 5, 6, 6], defaultDays.Select(d => d.ExerciseSlots.Count));
+        Assert.Equal([7, 7, 5, 6, 6], defaultDays.Select(d => d.ExerciseSlots.Count));
+        var sixDay = await CreateProgramService(db, new TestCurrentUserService("other"))
+            .CreateProgramAsync("Six-day PPL", 6);
+        Assert.Equal(
+            sixDay.DayTemplates.SelectMany(d => d.ExerciseSlots).Select(s => s.ExerciseName).Distinct().Order(),
+            defaultDays.SelectMany(d => d.ExerciseSlots).Select(s => s.ExerciseName).Order());
         Assert.All(defaultDays.SelectMany(d => d.ExerciseSlots), slot => Assert.NotNull(slot.ExerciseDefinitionId));
         Assert.Contains(defaultDays[2].ExerciseSlots, slot => slot.ExerciseName == "Back Squat");
         Assert.Contains(defaultDays[4].ExerciseSlots, slot => slot.ExerciseName == "Conventional Deadlift");
@@ -84,6 +89,80 @@ public sealed class PplUpperLowerTests
     }
 
     [Fact]
+    public async Task ExistingUpperLowerBackfillsAnUnfinishedCustomizedWeekAndItsOpenWorkout()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = await CreateDatabaseAsync(connection);
+        var user = new TestCurrentUserService("owner");
+        var programs = CreateProgramService(db, user);
+        var sessions = new PplSessionService(db, user);
+        var calculator = new WeightCalculator();
+        var swaps = new PplExerciseSwapService(db, user, new EstimatedStrengthService(db, calculator), calculator,
+            new AccessoryService(db, user));
+        var bar = new Bar { UserId = "owner", Name = "Landmine Bar", Weight = 35 };
+        var defaultBar = new Bar { UserId = "owner", Name = "Olympic", Weight = 45, IsDefault = true };
+        db.Bars.AddRange(bar, defaultBar);
+        await db.SaveChangesAsync();
+
+        var old = await programs.CreateProgramAsync("Six-day PPL", 6);
+        var oldDays = await programs.GetWeekWorkoutTemplatesAsync(old.Id, 1);
+        var oldPush = await programs.StartSessionAsync(old.Id, oldDays[3].Id);
+        var fly = await db.ExerciseDefinitions.SingleAsync(e => e.Name == "Dumbbell Fly");
+        await swaps.AddExerciseAsync(oldPush.Id, new PplAddExerciseRequest(PplAddExerciseSource.Library, fly.Id));
+        await LogSetAsync(sessions, oldPush, "Dumbbell Fly", 25, 10);
+        await sessions.CompleteSessionAsync(oldPush.Id);
+        var oldPull = await programs.StartSessionAsync(old.Id, oldDays[4].Id);
+        await sessions.SetExerciseBarAsync(oldPull.Exercises.Single(e => e.ExerciseName == "T-Bar Row").Id, bar.Id);
+        await LogSetAsync(sessions, oldPull, "T-Bar Row", 110, 8);
+        await sessions.CompleteSessionAsync(oldPull.Id);
+
+        var program = await programs.CreateProgramAsync("PPL UL", 5);
+        var defaults = await programs.GetWeekWorkoutTemplatesAsync(program.Id, 1);
+        Assert.Contains(defaults[3].ExerciseSlots, s => s.ExerciseName == "Dumbbell Fly" && s.StartingWeight == 25);
+        db.PplExerciseSlots.RemoveRange(defaults.SelectMany(d => d.ExerciseSlots)
+            .Where(s => s.ExerciseName is "Cable Fly" or "T-Bar Row" or "Dumbbell Fly").ToList());
+        await db.SaveChangesAsync();
+        await programs.ConfigureWeekWorkoutsAsync(program.Id, 1, defaults.Select(day => new PplWorkoutDayDraft(day.Id, day.Name,
+            day.ExerciseSlots.Select(slot => new PplWorkoutExerciseDraft(slot.Id, slot.ExerciseName, slot.MuscleGroup,
+                slot.TargetSets, slot.RepsMin, slot.RepsMax, slot.IsBodyweight, slot.ProgressionIncrement,
+                slot.StartingWeight, slot.CurrentWeight, slot.ExerciseDefinitionId)).ToList())).ToList());
+        var week = await programs.GetWeekPlanAsync(program.Id);
+        var push = await programs.StartSessionAsync(program.Id, week.Days[0].DayTemplateId);
+        await sessions.CompleteSessionAsync(push.Id);
+        var upper = await programs.StartSessionAsync(program.Id, week.Days[3].DayTemplateId);
+        await sessions.StartSessionAsync(upper.Id);
+        await LogSetAsync(sessions, upper, "Cable Row", 90, 10);
+        await swaps.AddExerciseAsync(upper.Id, new PplAddExerciseRequest(PplAddExerciseSource.Library, fly.Id, 2, 6, 8));
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE "PplPrograms" SET "NeedsUpperLowerExerciseBackfill" = TRUE WHERE "Id" = {program.Id}
+            """);
+        db.ChangeTracker.Clear();
+
+        await PplUpperLowerExerciseCarryover.BackfillAsync(db);
+        await PplUpperLowerExerciseCarryover.BackfillAsync(db);
+        db.ChangeTracker.Clear();
+
+        var finished = (await sessions.GetSessionWithDetailsAsync(push.Id))!;
+        Assert.DoesNotContain(finished.Exercises, e => e.ExerciseName == "Cable Fly");
+        Assert.DoesNotContain((await programs.GetWeekWorkoutTemplatesAsync(program.Id, 1))[0].ExerciseSlots,
+            s => s.ExerciseName == "Cable Fly");
+        var open = (await sessions.GetSessionWithDetailsAsync(upper.Id))!;
+        var row = Assert.Single(open.Exercises, e => e.ExerciseName == "T-Bar Row");
+        Assert.Equal(bar.Id, row.BarId);
+        Assert.Equal(110, row.SuggestedWeight);
+        Assert.Equal(row.TargetSets, row.Sets.Count);
+        var restoredFly = Assert.Single(open.Exercises, e => e.ExerciseName == "Dumbbell Fly");
+        Assert.Equal(LoadingType.Dumbbell, (await db.Bars.FindAsync(restoredFly.BarId))?.LoadingType);
+        Assert.Equal(3, restoredFly.Sets.Count);
+        Assert.Equal(15, restoredFly.RepsMax);
+        Assert.Contains(open.Exercises.Single(e => e.ExerciseName == "Cable Row").Sets,
+            s => s.IsCompleted && s.ActualWeight == 90 && s.ActualReps == 10);
+        Assert.Contains((await programs.GetWeekWorkoutTemplatesAsync(program.Id, 2))[0].ExerciseSlots,
+            s => s.ExerciseName == "Cable Fly");
+    }
+
+    [Fact]
     public async Task PplUpperLowerPrefillsOldWorkingWeightsAndPreservesBothSwapScopes()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
@@ -131,10 +210,10 @@ public sealed class PplUpperLowerTests
 
         var upper = await programs.StartSessionAsync(setup.Program.Id, upperDay.Id);
         Assert.Equal(97.5, upper.Exercises.Single(e => e.ExerciseName == "Overhead Press").SuggestedWeight);
-        Assert.Null(upper.Exercises.Single(e => e.ExerciseName == "Chin-Ups").SuggestedWeight);
+        Assert.Null(upper.Exercises.Single(e => e.ExerciseName == "Tricep Dips").SuggestedWeight);
 
         var cable = upper.Exercises.Single(e => e.ExerciseName == "Cable Row");
-        var incline = upper.Exercises.Single(e => e.ExerciseName == "Incline DB Press");
+        var incline = upper.Exercises.Single(e => e.ExerciseName == "Incline Barbell Bench");
         Assert.Contains(await swaps.GetSwapOptionsAsync(cable.Id), option => option.Id == row.Id);
         Assert.Equal(115, (await swaps.SwapAsync(cable.Id, row.Id, PplSwapScope.ThisWorkout))?.Weight);
         Assert.Equal(37.5, (await swaps.SwapAsync(incline.Id, fly.Id, PplSwapScope.FutureWorkouts))?.Weight);

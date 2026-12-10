@@ -105,19 +105,19 @@ else
         <div class="bar-selector-row">
             @if (showBarPicker)
             {
-                <select class="form-control" style="max-width:260px" aria-label="Workout bar" value="@(workout.BarId ?? 0)" @onchange="OnBarSelected">
-                    <option value="0">Default — @(defaultBar?.Name ?? "Bar") (@FormatPlate(defaultBar?.Weight ?? 45) lbs)</option>
-                    @foreach (var bar in bars.Where(b => !b.IsDefault))
+                <select class="form-control" style="max-width:260px" aria-label="Workout bar or equipment" value="@(workout.BarId == defaultBar.Id ? 0 : workout.BarId ?? 0)" @onchange="OnBarSelected">
+                    <option value="0">Default — @defaultBar.DisplayName</option>
+                    @foreach (var bar in bars.Where(b => b.Id != defaultBar.Id))
                     {
-                        <option value="@bar.Id">@bar.Name (@FormatPlate(bar.Weight) lbs)</option>
+                        <option value="@bar.Id">@bar.DisplayName</option>
                     }
                 </select>
                 <button class="btn btn-sm btn-outline" @onclick="() => showBarPicker = false">Done</button>
             }
             else
             {
-                <span class="bar-selector-label">Bar: <strong>@CurrentBarName</strong> (@FormatPlate(CurrentBarWeight) lbs)</span>
-                <button class="btn btn-sm btn-outline" @onclick="() => showBarPicker = true">Change Bar</button>
+                <span class="bar-selector-label">Equipment <strong>@CurrentBar.DisplayName</strong></span>
+                <button class="btn btn-sm btn-outline" @onclick="() => showBarPicker = true">Change equipment</button>
             }
         </div>
 
@@ -525,12 +525,11 @@ else
     }
 
     private List<Bar> bars = [];
-    private Bar? defaultBar;
+    private Bar defaultBar = new() { Name = "Standard Olympic", Weight = 45 };
     private UserEquipment? plateEquipment;
     private bool showBarPicker;
 
-    private string CurrentBarName => workout?.Bar?.Name ?? defaultBar?.Name ?? "Bar";
-    private double CurrentBarWeight => workout?.Bar?.Weight ?? defaultBar?.Weight ?? 45;
+    private Bar CurrentBar => workout?.Bar ?? defaultBar;
 
     private List<AccessoryExerciseOption> exerciseOptions = [];
     private GymEquipmentProfile? gymProfile;
@@ -554,7 +553,7 @@ else
         if (!RendererInfo.IsInteractive) return;
 
         bars = await PlateCalc.GetBarsAsync();
-        defaultBar = bars.FirstOrDefault(b => b.IsDefault) ?? bars.FirstOrDefault();
+        defaultBar = bars.FirstOrDefault(b => b.IsDefault) ?? bars[0];
         gymProfile = await Gym.GetAsync();
         await LoadWorkout();
         exerciseOptions = await AccessoryService.GetExerciseOptionsAsync();
@@ -748,7 +747,7 @@ else
         return @<WorkoutSetLogger @key="set.Id" SetLabel="@label" ExerciseName="@(focus ? name : null)"
                                  Target="@target" Weight="@(readOnly ? set.ActualWeight : weight)"
                                  Reps="@(readOnly ? set.ActualReps : set.ActualReps ?? set.PrescribedReps)"
-                                 Comparison="@comparison" BarWeight="@CurrentBarWeight" PlateInventory="@plateEquipment?.Plates" Focus="@focus"
+                                 Comparison="@comparison" Equipment="@CurrentBar" PlateInventory="@plateEquipment?.Plates" Focus="@focus"
                                  RequireWeight="true" IsLogged="@set.IsCompleted" ReadOnly="@readOnly"
                                  OnSave="entry => SaveProgrammedSet(set, entry)" />;
     }

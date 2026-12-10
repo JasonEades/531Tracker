@@ -1509,6 +1509,75 @@ public sealed class WorkoutExportTests
     }
 
     [Fact]
+    public async Task PplExercisesInferEquipmentUntilTheUserChoosesAnOverride()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options;
+        await using var context = new AppDbContext(options);
+        await context.Database.EnsureCreatedAsync();
+
+        var user = new TestCurrentUserService("owner");
+        var programs = CreatePplProgramService(context, user);
+        var sessions = new PplSessionService(context, user);
+        var plates = new PlateCalculatorService(context, user);
+        var program = await programs.CreateProgramAsync("PPL", 3);
+        var session = await programs.GetOrCreateNextSessionAsync(program.Id);
+        var inferred = new Dictionary<string, LoadingType?>
+        {
+            ["Incline DB Press"] = LoadingType.Dumbbell,
+            ["Lateral Raise"] = LoadingType.Dumbbell,
+            ["D.B. Rows"] = LoadingType.Dumbbell,
+            ["Press with DBs"] = LoadingType.Dumbbell,
+            ["Dumbell Row"] = LoadingType.Dumbbell,
+            ["Seated Leg Curl"] = LoadingType.OneHornMachine,
+            ["Single Leg Ext"] = LoadingType.OneHornMachine,
+            ["Cable Crossover"] = LoadingType.TwoHornMachine,
+            ["Face Pulls"] = LoadingType.TwoHornMachine,
+            ["Landmine Press"] = null
+        };
+        foreach (var name in inferred.Keys.Where(name => session.Exercises.All(e => e.ExerciseName != name)))
+        {
+            session.Exercises.Add(new PplSessionExercise
+            {
+                ExerciseName = name,
+                TargetSets = 1,
+                Sets = [new PplSessionSet { SetNumber = 1, TargetReps = 10 }]
+            });
+        }
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+
+        var loaded = (await sessions.GetSessionWithDetailsAsync(session.Id))!;
+        foreach (var (name, expected) in inferred)
+        {
+            var actual = loaded.Exercises.Single(e => e.ExerciseName == name).DefaultLoadingType;
+            Assert.True(expected == actual, $"{name} should use {expected?.ToString() ?? "the default bar"}, found {actual?.ToString() ?? "the default bar"}.");
+        }
+
+        var incline = loaded.Exercises.Single(e => e.ExerciseName == "Incline DB Press");
+        var defaultBar = await plates.GetDefaultBarAsync();
+        await sessions.SetExerciseBarAsync(incline.Id, defaultBar.Id);
+        await sessions.UpdateSetAsync(incline.Sets.First().Id, 45, 10, true);
+        Assert.Equal(defaultBar.Id, incline.BarId);
+
+        await sessions.SetExerciseBarAsync(incline.Id, null);
+        await sessions.UpdateSetAsync(incline.Sets.First().Id, 45, 10, true);
+        await sessions.UpdateSetAsync(loaded.Exercises.Single(e => e.ExerciseName == "Face Pulls").Sets.First().Id, 90, 10, true);
+        context.ChangeTracker.Clear();
+
+        var saved = await context.PplSessionExercises.Where(e => e.Id == incline.Id
+                || (e.PplSessionId == session.Id && e.ExerciseName == "Face Pulls"))
+            .Include(e => e.Bar).Include(e => e.ExerciseSlot).Include(e => e.Sets)
+            .ToListAsync();
+        var savedIncline = saved.Single(e => e.Id == incline.Id);
+        Assert.Equal(LoadingType.Dumbbell, savedIncline.Bar?.LoadingType);
+        Assert.Null(savedIncline.ExerciseSlot!.BarId);
+        Assert.Equal(45, savedIncline.Sets.Single(set => set.IsCompleted).ActualWeight);
+        Assert.Equal(LoadingType.TwoHornMachine, saved.Single(e => e.ExerciseName == "Face Pulls").Bar?.LoadingType);
+    }
+
+    [Fact]
     public async Task PplSwapToGenericAccessoryStartsFromLastUsedWeight()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");

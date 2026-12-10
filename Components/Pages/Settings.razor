@@ -105,7 +105,7 @@ else if (equipment is not null)
         <p class="text-muted mb-3" style="font-size:var(--text-sm)">Add every bar you train with. The <strong style="color:var(--color-text-2)">default</strong> bar is used unless a workout overrides it.</p>
         <div class="card">
             <div class="card-body" style="padding:0">
-                @foreach (var bar in bars)
+                @foreach (var bar in bars.Where(b => !b.IsPreset))
                 {
                     <div class="plate-row">
                         <div class="plate-visual-wrap">
@@ -138,7 +138,7 @@ else if (equipment is not null)
                                     <button class="btn btn-sm btn-outline" @onclick="() => SetDefaultBar(bar.Id)">Set Default</button>
                                 }
                                 <button class="btn btn-sm btn-outline" @onclick="() => StartBarEdit(bar)">Edit</button>
-                                @if (bars.Count > 1)
+                                @if (bars.Count(b => !b.IsPreset) > 1)
                                 {
                                     <button class="btn btn-sm btn-danger" @onclick="() => DeleteBar(bar.Id)">✕</button>
                                 }
@@ -187,25 +187,35 @@ else if (equipment is not null)
             <div class="card-body">
                 <div class="calc-input-row">
                     <div class="form-group mb-0" style="flex:1">
-                        <label class="form-label">Bar</label>
-                        <select class="form-control" @bind="testBarId">
+                        <label class="form-label" for="calculator-equipment">Equipment</label>
+                        <select id="calculator-equipment" class="form-control" @bind="testBarId" @bind:after="ClearTestResults">
                             @foreach (var bar in bars)
                             {
-                                <option value="@bar.Id">@bar.Name (@FormatPlateWeight(bar.Weight) lbs)</option>
+                                <option value="@bar.Id">@bar.DisplayName</option>
                             }
                         </select>
                     </div>
                     <div class="form-group mb-0" style="flex:1">
                         <label class="form-label">Target Weight (lbs)</label>
-                        <input type="number" class="form-control" inputmode="numeric" @bind="testWeight" step="5" />
+                        <input type="number" class="form-control" inputmode="numeric" @bind="testWeight" @bind:after="ClearTestResults" step="5" />
                     </div>
                     <button class="btn btn-primary calc-btn" @onclick="TestCalculate">Calculate</button>
                 </div>
                 @if (testResults is not null)
                 {
-                    @if (testWeight <= TestBarWeight)
+                    var testBar = TestBar;
+                    @if (testBar.LoadingType == LoadingType.Dumbbell)
                     {
-                        <div class="calc-result mt-3"><span class="calc-result-label">Just the bar</span><span class="text-muted" style="font-size:var(--text-sm)">@TestBarWeight lbs — no plates needed</span></div>
+                        <div class="calc-result mt-3">
+                            <div class="calc-each-side">
+                                Dumbbell weight
+                                <span class="calc-plate-chip @PlateTone.For(testWeight)">@testWeight lbs</span>
+                            </div>
+                        </div>
+                    }
+                    else if (testWeight <= testBar.Weight)
+                    {
+                        <div class="calc-result mt-3"><span class="calc-result-label">No plates needed</span><span class="text-muted" style="font-size:var(--text-sm)">@testBar.Weight lbs</span></div>
                     }
                     else if (testResults.Count == 0)
                     {
@@ -214,37 +224,41 @@ else if (equipment is not null)
                     else
                     {
                         <div class="calc-result mt-3">
-                            <div class="calc-barbell">
-                                <div class="calc-plates-left">
-                                    @foreach (var result in testResults)
-                                    {
-                                        @for (int i = 0; i < result.CountPerSide; i++)
+                            @if (testBar.LoadingSides == 2)
+                            {
+                                <div class="calc-barbell">
+                                    <div class="calc-plates-left">
+                                        @foreach (var result in testResults)
                                         {
-                                            <span class="calc-plate @PlateTone.For(result.PlateWeight)">@FormatPlateWeight(result.PlateWeight)</span>
+                                            @for (int i = 0; i < result.CountPerSide; i++)
+                                            {
+                                                <span class="calc-plate @PlateTone.For(result.PlateWeight)">@FormatPlateWeight(result.PlateWeight)</span>
+                                            }
                                         }
-                                    }
-                                </div>
-                                <div class="calc-bar-center">│ @TestBarWeight lb bar │</div>
-                                <div class="calc-plates-right">
-                                    @foreach (var result in testResults)
-                                    {
-                                        @for (int i = 0; i < result.CountPerSide; i++)
+                                    </div>
+                                    <div class="calc-bar-center">│ @(testBar.IsPreset ? "Machine" : $"{testBar.Weight} lb bar") │</div>
+                                    <div class="calc-plates-right">
+                                        @foreach (var result in testResults)
                                         {
-                                            <span class="calc-plate @PlateTone.For(result.PlateWeight)">@FormatPlateWeight(result.PlateWeight)</span>
+                                            @for (int i = 0; i < result.CountPerSide; i++)
+                                            {
+                                                <span class="calc-plate @PlateTone.For(result.PlateWeight)">@FormatPlateWeight(result.PlateWeight)</span>
+                                            }
                                         }
-                                    }
+                                    </div>
                                 </div>
-                            </div>
+                            }
                             <div class="calc-each-side">
-                                Each side:
+                                @testBar.PlateLoadingLabel
                                 @foreach (var result in testResults)
                                 {
                                     <span class="calc-plate-chip @PlateTone.For(result.PlateWeight)">@result.CountPerSide × @FormatPlateWeight(result.PlateWeight)</span>
                                 }
                             </div>
-                            @if (Math.Abs(ActualTotal - testWeight) > 0.01)
+                            @{ var actualTotal = PlateCalculatorService.GetLoadedWeight(testBar, testResults); }
+                            @if (Math.Abs(actualTotal - testWeight) > 0.01)
                             {
-                                <p class="text-warning mt-1" style="font-size:var(--text-sm)">Closest loadable: @ActualTotal lbs (off by @(Math.Abs(testWeight - ActualTotal)) lbs)</p>
+                                <p class="text-warning mt-1" style="font-size:var(--text-sm)">These plates load @actualTotal lbs total.</p>
                             }
                         </div>
                     }
@@ -339,8 +353,7 @@ else if (equipment is not null)
         }
     }
 
-    private double TestBarWeight => bars.FirstOrDefault(b => b.Id == testBarId)?.Weight ?? 45;
-    private double ActualTotal => testResults is null ? 0 : TestBarWeight + testResults.Sum(r => r.PlateWeight * r.CountPerSide * 2);
+    private Bar TestBar => bars.FirstOrDefault(b => b.Id == testBarId) ?? bars[0];
 
     protected override async Task OnInitializedAsync()
     {
@@ -446,6 +459,7 @@ else if (equipment is not null)
         {
             await PlateCalc.UpdateBarAsync(id, editBarName.Trim(), editBarWeight);
             bars = await PlateCalc.GetBarsAsync();
+            ClearTestResults();
         }
         editingBarId = null;
     }
@@ -455,7 +469,10 @@ else if (equipment is not null)
         await PlateCalc.DeleteBarAsync(barId);
         bars = await PlateCalc.GetBarsAsync();
         if (testBarId == barId)
+        {
             testBarId = bars.FirstOrDefault(b => b.IsDefault)?.Id ?? bars.FirstOrDefault()?.Id ?? 0;
+            ClearTestResults();
+        }
     }
 
     private async Task SetDefaultBar(int barId)
@@ -464,7 +481,13 @@ else if (equipment is not null)
         bars = await PlateCalc.GetBarsAsync();
     }
 
-    private async Task TestCalculate() => testResults = await PlateCalc.CalculatePlates(testWeight, TestBarWeight);
+    private void ClearTestResults() => testResults = null;
+
+    private void TestCalculate()
+    {
+        if (equipment is not null)
+            testResults = PlateCalculatorService.CalculatePlates(testWeight, TestBar, equipment.Plates);
+    }
 
     private static string FormatPlateWeight(double w) => w == (int)w ? ((int)w).ToString() : w.ToString("0.#");
 

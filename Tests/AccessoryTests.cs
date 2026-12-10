@@ -3,6 +3,9 @@ using FiveThreeOneTracker.Models;
 using FiveThreeOneTracker.Services;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Xunit;
 
 namespace FiveThreeOneTracker.Tests;
@@ -88,6 +91,70 @@ public sealed class AccessoryTests
 
         Assert.True((await context.Bars.SingleAsync(bar => bar.Id == ownBar.Id)).IsDefault);
         Assert.True((await context.Bars.SingleAsync(bar => bar.Id == otherBar.Id)).IsDefault);
+    }
+
+    [Fact]
+    public async Task EquipmentPresetsAreAvailableAfterUpgradeAndKeepExistingDefaultBar()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection)
+            .ConfigureWarnings(warnings => warnings.Ignore(RelationalEventId.PendingModelChangesWarning))
+            .Options;
+        await using var context = new AppDbContext(options);
+        var migrator = context.GetService<IMigrator>();
+        await migrator.MigrateAsync("20261206232217_AddGymEquipmentProfile");
+        await context.Database.ExecuteSqlRawAsync("""
+            INSERT INTO "Bars" ("UserId", "Name", "Weight", "IsDefault") VALUES ('test-user', 'Custom Bar', 35, TRUE)
+            """);
+        await migrator.MigrateAsync();
+
+        var service = new PlateCalculatorService(context, new TestCurrentUserService());
+        var bars = await service.GetBarsAsync();
+        Assert.Collection(bars,
+            bar =>
+            {
+                Assert.Equal("Custom Bar", bar.Name);
+                Assert.Equal(35, bar.Weight);
+                Assert.Equal(LoadingType.Barbell, bar.LoadingType);
+                Assert.True(bar.IsDefault);
+            },
+            bar => Assert.Equal("Dumbell", bar.DisplayName),
+            bar => Assert.Equal("Machine - 0lbs - 2 weight horns", bar.DisplayName),
+            bar => Assert.Equal("Machine - 0lbs - 1 weight horn", bar.DisplayName));
+
+        var otherService = new PlateCalculatorService(context, new TestCurrentUserService("other-user"));
+        var otherBars = await otherService.GetBarsAsync();
+        Assert.All(otherBars, bar => Assert.Equal("other-user", bar.UserId));
+        Assert.Empty(bars.Select(bar => bar.Id).Intersect(otherBars.Select(bar => bar.Id)));
+        Assert.Equal(bars.Select(bar => bar.Id), (await service.GetBarsAsync()).Select(bar => bar.Id));
+    }
+
+    [Theory]
+    [InlineData(LoadingType.Barbell, 45, 135, 1, 135)]
+    [InlineData(LoadingType.TwoHornMachine, 0, 90, 1, 90)]
+    [InlineData(LoadingType.OneHornMachine, 0, 90, 2, 90)]
+    [InlineData(LoadingType.OneHornMachine, 0, 45, 1, 45)]
+    [InlineData(LoadingType.OneHornMachine, 0, 135, 2, 90)]
+    public void PlateLoadingUsesEquipmentSidesAndAvailablePlates(LoadingType type, double baseWeight,
+        double targetWeight, int expectedCount, double loadedWeight)
+    {
+        var bar = new Bar { LoadingType = type, Weight = baseWeight };
+        var result = PlateCalculatorService.CalculatePlates(targetWeight, bar,
+            [new PlateInventory { Weight = 45, PairsAvailable = 1 }]);
+
+        var plate = Assert.Single(result);
+        Assert.Equal(45, plate.PlateWeight);
+        Assert.Equal(expectedCount, plate.CountPerSide);
+        Assert.Equal(loadedWeight, PlateCalculatorService.GetLoadedWeight(bar, result));
+    }
+
+    [Fact]
+    public void DumbbellLoadDoesNotCalculatePlates()
+    {
+        var bar = new Bar { LoadingType = LoadingType.Dumbbell };
+        Assert.Empty(PlateCalculatorService.CalculatePlates(90, bar,
+            [new PlateInventory { Weight = 45, PairsAvailable = 1 }]));
     }
 
     [Fact]
