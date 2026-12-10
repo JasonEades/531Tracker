@@ -99,7 +99,8 @@ public class PplExerciseSwapService(
                 : await MatchedAccessoryWeightAsync(definition.Name, exercise.RepsMin, exercise.RepsMax);
         }
 
-        ApplySwap(exercise, definition.Name, definition.Id, definition.PrimaryMuscle, isBodyweight, seededWeight, scope);
+        var barId = isBodyweight ? null : await PreviousBarAsync(userId, exercise.Session, definition.Name);
+        ApplySwap(exercise, definition.Name, definition.Id, definition.PrimaryMuscle, isBodyweight, seededWeight, barId, scope);
         await db.SaveChangesAsync();
         return history;
     }
@@ -147,7 +148,9 @@ public class PplExerciseSwapService(
         var history = await GetPreviousPplWeightAsync(exercise, userId, accessory.Name);
         var weight = history?.Weight
             ?? (await accessoryService.GetLatestWeightsAsync()).FirstOrDefault(w => w.AccessoryId == accessory.Id)?.Weight;
-        ApplySwap(exercise, accessory.Name.Trim(), null, exercise.ExerciseSlot!.MuscleGroup, false, weight, scope);
+        var name = accessory.Name.Trim();
+        var barId = await PreviousBarAsync(userId, exercise.Session, name);
+        ApplySwap(exercise, name, null, exercise.ExerciseSlot!.MuscleGroup, false, weight, barId, scope);
         await db.SaveChangesAsync();
         return history;
     }
@@ -264,6 +267,7 @@ public class PplExerciseSwapService(
             RepsMin = request.RepsMin,
             RepsMax = request.RepsMax,
             SuggestedWeight = weight,
+            BarId = isBodyweight ? null : await PreviousBarAsync(userId, session, name),
             OrderInSession = session.Exercises.Count == 0 ? 1 : session.Exercises.Max(e => e.OrderInSession) + 1
         };
         for (var i = 1; i <= request.Sets; i++)
@@ -328,8 +332,11 @@ public class PplExerciseSwapService(
         return best?.WeightForRepRange(repsMin, repsMax);
     }
 
+    private async Task<int?> PreviousBarAsync(string userId, PplSession session, string name) =>
+        (await PplSessionService.FindPreviousBarsAsync(db, userId, session, [name])).GetValueOrDefault(name);
+
     private static void ApplySwap(PplSessionExercise exercise, string name, int? definitionId, MuscleGroup muscle,
-        bool isBodyweight, double? weight, PplSwapScope scope)
+        bool isBodyweight, double? weight, int? barId, PplSwapScope scope)
     {
         if (scope == PplSwapScope.FutureWorkouts)
         {
@@ -340,15 +347,14 @@ public class PplExerciseSwapService(
             slot.IsBodyweight = isBodyweight;
             slot.StartingWeight = weight;
             slot.CurrentWeight = weight;
-            slot.BarId = null;
+            slot.BarId = barId;
             if (isBodyweight) slot.ProgressionIncrement = 0;
             else if (slot.ProgressionIncrement <= 0) slot.ProgressionIncrement = 2.5;
         }
 
         exercise.ExerciseName = name;
         exercise.SuggestedWeight = weight;
-        // A different movement usually means a different bar; fall back to the default.
-        exercise.BarId = null;
+        exercise.BarId = barId;
         foreach (var set in exercise.Sets)
         {
             set.ActualWeight = null;

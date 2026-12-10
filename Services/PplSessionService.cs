@@ -153,6 +153,14 @@ public class PplSessionService(AppDbContext db, ICurrentUserService userContext)
         {
             session.Status = WorkoutStatus.Completed;
             session.CompletedAt = DateTime.UtcNow;
+            var usesDefaultBar = session.Exercises.Where(e => e.BarId is null && !e.EffectiveIsBodyweight
+                && e.Sets.Any(s => s.IsCompleted || s.ActualReps != null || s.ActualWeight != null)).ToList();
+            if (usesDefaultBar.Count > 0)
+            {
+                var defaultBarId = await GetDefaultBarIdAsync(userId);
+                foreach (var exercise in usesDefaultBar)
+                    exercise.BarId = defaultBarId;
+            }
             foreach (var exercise in session.Exercises)
                 CarryWeightForward(exercise);
             await db.SaveChangesAsync();
@@ -238,6 +246,8 @@ public class PplSessionService(AppDbContext db, ICurrentUserService userContext)
             set.ActualWeight = actualWeight;
             set.ActualReps = actualReps;
             set.IsCompleted = isCompleted;
+            if ((isCompleted || actualReps.HasValue) && !exercise.EffectiveIsBodyweight)
+                exercise.BarId ??= await GetDefaultBarIdAsync(userId);
             if (!set.IsExtraVolume)
                 CarryWeightForward(set.SessionExercise);
             await db.SaveChangesAsync();
@@ -545,6 +555,53 @@ public class PplSessionService(AppDbContext db, ICurrentUserService userContext)
         if (exercise.ExerciseSlot is not null && !exercise.IsOneOffSwap)
             exercise.ExerciseSlot.BarId = barId;
         await db.SaveChangesAsync();
+    }
+
+    private Task<int?> GetDefaultBarIdAsync(string userId) => db.Bars
+        .Where(b => b.UserId == userId)
+        .OrderByDescending(b => b.IsDefault).ThenBy(b => b.Weight).ThenBy(b => b.Id)
+        .Select(b => (int?)b.Id).FirstOrDefaultAsync();
+
+    internal static PplSessionExercise CreatePlannedExercise(PplExerciseSlot slot, int order,
+        double? weight, int? barId)
+    {
+        var exercise = new PplSessionExercise
+        {
+            ExerciseSlot = slot,
+            ExerciseName = slot.ExerciseName,
+            TargetSets = slot.TargetSets,
+            RepsMin = slot.RepsMin,
+            RepsMax = slot.RepsMax,
+            SuggestedWeight = weight,
+            BarId = slot.IsBodyweight ? null : barId,
+            OrderInSession = order
+        };
+        for (var i = 1; i <= slot.TargetSets; i++)
+            exercise.Sets.Add(new PplSessionSet { SetNumber = i, TargetReps = slot.RepsMax });
+        return exercise;
+    }
+
+    internal static async Task<Dictionary<string, int?>> FindPreviousBarsAsync(
+        AppDbContext db, string userId, PplSession beforeSession, IEnumerable<string> exerciseNames)
+    {
+        var names = exerciseNames.Select(n => n.Trim().ToLowerInvariant()).Distinct().ToList();
+        var result = new Dictionary<string, int?>(StringComparer.OrdinalIgnoreCase);
+        if (names.Count == 0) return result;
+
+        var date = beforeSession.OccurredOn;
+        var id = beforeSession.Id;
+        var previous = await db.PplSessionExercises.AsNoTracking()
+            .Where(e => e.Session.Program.UserId == userId && !e.Session.IsSkipped
+                && (e.Session.OccurredOn < date || (e.Session.OccurredOn == date && e.PplSessionId < id))
+                && names.Contains(e.ExerciseName.Trim().ToLower())
+                && e.Sets.Any(s => s.IsCompleted || (e.Session.Status == WorkoutStatus.Completed
+                    && (s.ActualReps != null || s.ActualWeight != null))))
+            .OrderByDescending(e => e.Session.OccurredOn).ThenByDescending(e => e.PplSessionId).ThenByDescending(e => e.Id)
+            .Select(e => new { e.ExerciseName, BarId = e.Bar!.UserId == userId ? e.BarId : null })
+            .ToListAsync();
+        foreach (var exercise in previous)
+            result.TryAdd(exercise.ExerciseName.Trim(), exercise.BarId);
+        return result;
     }
 
     public async Task<List<PplSession>> GetSessionHistoryAsync(int programId, int take = 30)

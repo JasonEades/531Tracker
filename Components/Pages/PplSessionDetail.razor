@@ -246,10 +246,10 @@ else
                     <div class="ppl-bar-row">
                         @if (barPickerExerciseId == exercise.Id)
                         {
-                            <select id="bar-@exercise.Id" class="form-control form-control-sm" aria-label="Bar for @exercise.ExerciseName" value="@(exercise.BarId ?? 0)"
+                            <select id="bar-@exercise.Id" class="form-control form-control-sm" aria-label="Bar for @exercise.ExerciseName" value="@(exercise.BarId ?? defaultBar?.Id ?? 0)"
                                     @onchange="e => OnExerciseBarSelected(exercise, e)">
-                                <option value="0">Default — @(defaultBar?.Name ?? "Bar") (@FormatPlate(defaultBar?.Weight ?? 45) lbs)</option>
-                                @foreach (var bar in bars.Where(b => !b.IsDefault))
+                                <option value="@(defaultBar?.Id ?? 0)">Default — @(defaultBar?.Name ?? "Bar") (@FormatPlate(defaultBar?.Weight ?? 45) lbs)</option>
+                                @foreach (var bar in bars.Where(b => b.Id != defaultBar?.Id))
                                 {
                                     <option value="@bar.Id">@bar.Name (@FormatPlate(bar.Weight) lbs)</option>
                                 }

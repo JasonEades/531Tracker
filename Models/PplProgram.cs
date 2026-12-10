@@ -29,6 +29,7 @@ public class PplProgram
     public string SplitName => Split == TrainingSplit.FullBody ? FullBodyName : IsUpperLower ? "Push/Pull/Legs/Upper/Lower" : "Push/Pull/Legs";
 
     public bool IsActive { get; set; }
+    internal bool NeedsUpperLowerExerciseBackfill { get; set; }
 
     /// <summary>Set when the user ends the program; inactive programs without it are paused and can be resumed.</summary>
     public DateTime? EndedAt { get; set; }

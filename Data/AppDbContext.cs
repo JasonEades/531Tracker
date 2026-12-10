@@ -207,6 +207,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
 
         modelBuilder.Entity<WorkoutPushKey>().Property(key => key.Id).ValueGeneratedNever();
 
+        modelBuilder.Entity<PplProgram>().Property(p => p.NeedsUpperLowerExerciseBackfill);
+
         modelBuilder.Entity<PplDayTemplate>(entity =>
         {
             entity.Property(e => e.DayType).HasConversion<string>();
