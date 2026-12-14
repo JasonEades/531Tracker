@@ -61,12 +61,12 @@ else
     <RestTimerOverlay DurationSeconds="restSeconds" DurationChanged="SaveRestSeconds"
                       RemainingSeconds="restRemaining" OnStop="StopRestTimer" />
 
-    @if (session.Status != WorkoutStatus.Completed && !showWorkoutPlan && MissingEquipmentExercises.Any())
+    @if (session.Status != WorkoutStatus.Completed && !ShowWorkoutPlan && MissingEquipmentExercises.Any())
     {
         <p class="option-hint mb-2">Check gym equipment for @string.Join(", ", MissingEquipmentExercises). Open the full workout to choose a swap.</p>
     }
 
-    @if (session.Status != WorkoutStatus.Completed && !showWorkoutPlan &&
+    @if (session.Status != WorkoutStatus.Completed && !ShowWorkoutPlan &&
          NextSessionSet is { } next)
     {
         @RenderSessionSet(next.Exercise, next.Set, true)
@@ -118,13 +118,13 @@ else
 
     @if (session.Status != WorkoutStatus.Completed)
     {
-        <button class="btn btn-outline workout-plan-toggle" aria-expanded="@showWorkoutPlan"
-                @onclick="() => showWorkoutPlan = !showWorkoutPlan">
-            @(showWorkoutPlan ? "Back to current set" : "View full workout")
+        <button class="btn btn-outline workout-plan-toggle" aria-expanded="@ShowWorkoutPlan"
+                @onclick="ToggleWorkoutPlan">
+            @(ShowWorkoutPlan ? "Back to current set" : "View full workout")
         </button>
     }
 
-    @if (session.Status == WorkoutStatus.Completed || showWorkoutPlan)
+    @if (session.Status == WorkoutStatus.Completed || ShowWorkoutPlan)
     {
         @* ── Exercise cards ──────────────────────────────────────── *@
         @if (setError is not null)
@@ -375,6 +375,12 @@ else
 @code {
     [Parameter] public int SessionId { get; set; }
     [SupplyParameterFromQuery] public int ReturnProgramId { get; set; }
+    [SupplyParameterFromQuery(Name = "view")] private string? View { get; set; }
+
+    private bool ShowWorkoutPlan => string.Equals(View, "full", StringComparison.OrdinalIgnoreCase);
+
+    private void ToggleWorkoutPlan() =>
+        Nav.NavigateTo(Nav.GetUriWithQueryParameter("view", ShowWorkoutPlan ? null : "full"), replace: true);
 
     private PplSession? session;
     private bool loading = true;
@@ -401,7 +407,6 @@ else
             .MaxBy(p => p.OccurredOn);
     }
     private string? setError;
-    private bool showWorkoutPlan;
     private string? exportError;
     private List<Bar> bars = [];
     private Bar? defaultBar;

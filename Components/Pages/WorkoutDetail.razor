@@ -63,7 +63,7 @@ else
     <RestTimerOverlay DurationSeconds="restSeconds" DurationChanged="SaveRestSeconds"
                       RemainingSeconds="restRemaining" OnStop="StopRestTimer" />
 
-    @if (workout.Status != WorkoutStatus.Completed && !showWorkoutPlan &&
+    @if (workout.Status != WorkoutStatus.Completed && !ShowWorkoutPlan &&
          NextProgrammedSet is { } next)
     {
         @RenderProgrammedSet(next, true)
@@ -143,13 +143,13 @@ else
 
     @if (workout.Status != WorkoutStatus.Completed)
     {
-        <button class="btn btn-outline workout-plan-toggle" aria-expanded="@showWorkoutPlan"
-                @onclick="() => showWorkoutPlan = !showWorkoutPlan">
-            @(showWorkoutPlan ? "Back to current set" : "View full workout")
+        <button class="btn btn-outline workout-plan-toggle" aria-expanded="@ShowWorkoutPlan"
+                @onclick="ToggleWorkoutPlan">
+            @(ShowWorkoutPlan ? "Back to current set" : "View full workout")
         </button>
     }
 
-    @if (workout.Status == WorkoutStatus.Completed || showWorkoutPlan)
+    @if (workout.Status == WorkoutStatus.Completed || ShowWorkoutPlan)
     {
         @* ── Warmup Sets ──────────────────────────────────── *@
         @if (warmupSets.Count > 0)
@@ -432,6 +432,12 @@ else
 
 @code {
     [Parameter] public int WorkoutId { get; set; }
+    [SupplyParameterFromQuery(Name = "view")] private string? View { get; set; }
+
+    private bool ShowWorkoutPlan => string.Equals(View, "full", StringComparison.OrdinalIgnoreCase);
+
+    private void ToggleWorkoutPlan() =>
+        Nav.NavigateTo(Nav.GetUriWithQueryParameter("view", ShowWorkoutPlan ? null : "full"), replace: true);
 
     private Workout? workout;
     private bool loading = true;
@@ -711,8 +717,6 @@ else
         await WorkoutService.ReopenWorkoutAsync(WorkoutId);
         await LoadWorkout();
     }
-
-    private bool showWorkoutPlan;
 
     private async Task SkipWorkout()
     {
