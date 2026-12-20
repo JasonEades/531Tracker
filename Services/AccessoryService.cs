@@ -16,7 +16,7 @@ public interface IAccessoryService
     Task RemoveWorkoutAccessoryAsync(int id);
     Task<AccessoryUsageSuggestion?> GetSuggestedUsageAsync(int accessoryId);
     Task<AccessoryUsageSuggestion?> GetSuggestedUsageAsync(string optionKey);
-    Task<List<AccessoryWeightOption>> GetLatestWeightsAsync();
+    Task<List<AccessoryWeightOption>> GetHeaviestWeightsAsync();
     Task RecordAccessoryHistoryAsync(int accessoryId, double weight, int reps, int sets);
     Task<List<AccessoryExerciseOption>> GetExerciseOptionsAsync();
     Task<int> ResolveAccessoryIdAsync(string optionKey);
@@ -38,7 +38,7 @@ public class AccessoryService(AppDbContext db, ICurrentUserService userContext) 
     public async Task<Accessory?> GetAccessoryAsync(int id)
     {
         var userId = await userContext.GetUserIdAsync();
-        return await db.Accessories
+        return await db.Accessories.Include(a => a.ExerciseDefinition)
             .FirstOrDefaultAsync(a => a.Id == id && (a.UserId == null || a.UserId == userId));
     }
 
@@ -105,8 +105,6 @@ public class AccessoryService(AppDbContext db, ICurrentUserService userContext) 
         db.WorkoutAccessories.Add(wa);
         await db.SaveChangesAsync();
 
-        await RecordAccessoryHistoryAsync(accessoryId, weight, reps, sets);
-
         return wa;
     }
 
@@ -158,31 +156,27 @@ public class AccessoryService(AppDbContext db, ICurrentUserService userContext) 
     public async Task<AccessoryUsageSuggestion?> GetSuggestedUsageAsync(int accessoryId)
     {
         var userId = await userContext.GetUserIdAsync();
+        var accessory = await GetAccessoryAsync(accessoryId);
+        if (accessory is null) return null;
+        if (accessory.Category != AccessoryCategory.Cardio)
+        {
+            var history = await WorkingWeightHistory.LoadAsync(db, userId);
+            var suggestion = history.SuggestAccessory(accessory.ExerciseDefinition?.Name ?? accessory.Name);
+            if (suggestion is not null) return suggestion;
+        }
+
+        // Keep reps and notes for unweighted and cardio entries.
         var accessoryIds = await SameExerciseAccessoryIdsAsync(accessoryId, userId);
-        var logged = await db.WorkoutAccessories
-            .AsNoTracking()
-            .Where(w => accessoryIds.Contains(w.AccessoryId) && w.Workout.Week.Cycle.UserId == userId)
-            .OrderByDescending(w => w.Workout.OccurredOn)
-            .ThenByDescending(w => w.Id)
+        return await db.WorkoutAccessories.AsNoTracking()
+            .Where(w => accessoryIds.Contains(w.AccessoryId) && w.Workout.Week.Cycle.UserId == userId
+                && !w.Workout.IsSkipped && (w.Weight == 0 || w.Accessory.Category == AccessoryCategory.Cardio))
+            .OrderByDescending(w => w.Workout.OccurredOn).ThenByDescending(w => w.Id)
             .Select(w => new AccessoryUsageSuggestion
             {
-                Weight = w.Weight,
-                Reps = w.Reps,
-                Sets = w.Sets,
-                Notes = w.Notes,
-                LastPerformed = w.Workout.OccurredOn
-            })
-            .FirstOrDefaultAsync();
-        if (logged is not null) return logged;
-
-        var accessory = await db.Accessories.AsNoTracking()
-            .Where(a => a.Id == accessoryId && (a.UserId == null || a.UserId == userId) && a.Category != AccessoryCategory.Cardio)
-            .Select(a => new { Name = a.ExerciseDefinition != null ? a.ExerciseDefinition.Name : a.Name })
-            .FirstOrDefaultAsync();
-        return accessory is null ? null : await SuggestFromOtherProgramsAsync(accessory.Name, userId);
+                Weight = w.Weight, Reps = w.Reps, Sets = w.Sets, Notes = w.Notes, LastPerformed = w.Workout.OccurredOn
+            }).FirstOrDefaultAsync();
     }
 
-    /// <summary>Suggestion for a picker key; library exercises never logged as accessories use PPL/other history.</summary>
     public async Task<AccessoryUsageSuggestion?> GetSuggestedUsageAsync(string optionKey)
     {
         if (optionKey.StartsWith("a:", StringComparison.Ordinal) && int.TryParse(optionKey[2..], out var accessoryId))
@@ -195,53 +189,11 @@ public class AccessoryService(AppDbContext db, ICurrentUserService userContext) 
             .Where(d => d.Id == definitionId && (d.UserId == null || d.UserId == userId))
             .Select(d => d.Name)
             .FirstOrDefaultAsync();
-        return name is null ? null : await SuggestFromOtherProgramsAsync(name, userId);
+        return name is null ? null : (await WorkingWeightHistory.LoadAsync(db, userId)).SuggestAccessory(name);
     }
 
-    private async Task<AccessoryUsageSuggestion?> SuggestFromOtherProgramsAsync(string exerciseName, string userId)
-    {
-        var observations = await ExerciseObservations.LoadAsync(db, userId, new WeightCalculator());
-        var latest = ExerciseObservations.Latest(observations, exerciseName);
-        if (latest is null) return null;
-
-        var top = latest.TopSet;
-        return new AccessoryUsageSuggestion
-        {
-            Weight = top.Weight,
-            Reps = top.Reps,
-            Sets = latest.Sets.Count(s => s.Weight == top.Weight),
-            LastPerformed = latest.Date,
-            Source = latest.Source
-        };
-    }
-
-    public async Task<List<AccessoryWeightOption>> GetLatestWeightsAsync()
-    {
-        var userId = await userContext.GetUserIdAsync();
-
-        var workoutRows = await db.WorkoutAccessories.AsNoTracking()
-            .Where(w => w.Weight > 0 && w.Reps > 0
-                && w.Workout.Week.Cycle.UserId == userId
-                && (w.Accessory.UserId == null || w.Accessory.UserId == userId)
-                && w.Accessory.Category != AccessoryCategory.Cardio)
-            .Select(w => new { w.AccessoryId, w.Accessory.ExerciseDefinitionId, Name = w.Accessory.ExerciseDefinition != null ? w.Accessory.ExerciseDefinition.Name : w.Accessory.Name, w.Weight, w.Reps, Date = w.Workout.OccurredOn, w.Id })
-            .ToListAsync();
-
-        var historyRows = await db.AccessoryHistory.AsNoTracking()
-            .Where(h => h.Weight > 0 && h.Reps > 0 && h.UserId == userId
-                && (h.Accessory.UserId == null || h.Accessory.UserId == userId)
-                && h.Accessory.Category != AccessoryCategory.Cardio)
-            .Select(h => new { h.AccessoryId, h.Accessory.ExerciseDefinitionId, Name = h.Accessory.ExerciseDefinition != null ? h.Accessory.ExerciseDefinition.Name : h.Accessory.Name, h.Weight, h.Reps, Date = h.RecordedAt, h.Id })
-            .ToListAsync();
-
-        // Accessories linked to the same library exercise are one exercise.
-        return workoutRows.Concat(historyRows)
-            .GroupBy(r => r.ExerciseDefinitionId is int definitionId ? $"d:{definitionId}" : $"a:{r.AccessoryId}")
-            .Select(g => g.OrderByDescending(r => r.Date).ThenByDescending(r => r.Id).First())
-            .Select(r => new AccessoryWeightOption(r.AccessoryId, r.Name, r.Weight, r.Reps, r.Date))
-            .OrderBy(o => o.Name)
-            .ToList();
-    }
+    public async Task<List<AccessoryWeightOption>> GetHeaviestWeightsAsync() =>
+        await WorkingWeightHistory.LoadAccessoriesAsync(db, await userContext.GetUserIdAsync(), DateTime.UtcNow.Date.AddDays(1));
 
     public async Task RecordAccessoryHistoryAsync(int accessoryId, double weight, int reps, int sets)
     {

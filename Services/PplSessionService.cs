@@ -48,8 +48,7 @@ public class PplSessionService(AppDbContext db, ICurrentUserService userContext)
     public const double ProgressionStep = 5;
 
     /// <summary>
-    /// The final working set when it was completed at a positive weight and reached its target reps. The next session adds
-    /// <see cref="ProgressionStep"/> next session; otherwise null.
+    /// The final working set when it reached its target reps at a positive weight.
     /// </summary>
     public static PplSessionSet? FinalSetHitAllReps(IEnumerable<PplSessionSet> sets)
     {
@@ -57,6 +56,18 @@ public class PplSessionService(AppDbContext db, ICurrentUserService userContext)
         return final is { IsCompleted: true, ActualWeight: > 0, ActualReps: int reps }
             && reps >= final.TargetReps ? final : null;
     }
+
+    public static double? NextWeightAfterTarget(PplSessionExercise exercise)
+    {
+        if (exercise.EffectiveIsBodyweight || exercise.ExerciseSlot is null || exercise.IsOneOffSwap
+            || FinalSetHitAllReps(exercise.Sets)?.ActualWeight is not double weight) return null;
+
+        var heaviest = exercise.Sets.Where(s => s.IsCompleted && !s.IsExtraVolume && s.ActualReps > 0)
+            .Max(s => s.ActualWeight);
+        var best = Math.Max(exercise.PreviousHeaviestWeight ?? 0, heaviest ?? 0);
+        return weight < best ? best : Math.Min(weight + ProgressionStep, MaxWeight);
+    }
+
     public const int MaxReps = 100;
 
     public static bool IsValidWeight(double weight) => double.IsFinite(weight) && weight is >= 0 and <= MaxWeight;
@@ -78,8 +89,16 @@ public class PplSessionService(AppDbContext db, ICurrentUserService userContext)
             .Include(s => s.Exercises)
                 .ThenInclude(e => e.Sets.OrderBy(s => s.SetNumber))
             .FirstOrDefaultAsync(s => s.Id == sessionId && s.Program.UserId == userId);
-        if (session is not null)
-            await ResolveDefaultLoadingTypesAsync(userId, session.Exercises);
+        if (session is null) return null;
+        await ResolveDefaultLoadingTypesAsync(userId, session.Exercises);
+        var previous = await FindPreviousWorkingWeightsAsync(db, userId, session.PplProgramId, session.Id,
+            session.OccurredOn, session.Exercises.Where(e => !e.EffectiveIsBodyweight).Select(e => e.ExerciseName));
+        foreach (var exercise in session.Exercises)
+        {
+            var history = previous.GetValueOrDefault(exercise.ExerciseName);
+            exercise.PreviousHeaviestWeight = history?.Weight;
+            exercise.PreviousProgressionSet = history?.ProgressionSet;
+        }
         return session;
     }
 
@@ -260,29 +279,21 @@ public class PplSessionService(AppDbContext db, ICurrentUserService userContext)
     private static IEnumerable<PplSessionSet> IncludingRemainingSets(PplSessionSet set) =>
         set.SessionExercise.Sets.Where(target => target.Id == set.Id || (target.SetNumber > set.SetNumber && !target.IsCompleted));
 
-    /// <summary>
-    /// Carries forward the weight of the last working set
-    /// (completed sets first, otherwise any set with an entered weight) — so the next session starts from it.
-    /// Adjusting mid-session (e.g. 30 → 45 → 55) carries the final 55 forward, up or down.
-    /// Weights here only change through the user's own edits; the +5 after hitting every rep on the final set is
-    /// applied as the next session's suggestion (see PplProgramService) and only sticks once that weight is logged.
-    /// One-off swaps and bodyweight exercises leave the plan untouched.
-    /// </summary>
+    // The slot caches this workout's best set. Session creation also checks earlier workouts
+    // across all programs, so correcting a set can remove an erroneous high weight.
     private static void CarryWeightForward(PplSessionExercise exercise)
     {
         var slot = exercise.ExerciseSlot;
         if (slot is null || slot.IsBodyweight || exercise.IsOneOffSwap)
             return;
 
-        if (LastWorkingSet(exercise.Sets, allowUnchecked: true) is { } working)
-            slot.CurrentWeight = working.ActualWeight;
-    }
-
-    private static PplSessionSet? LastWorkingSet(IEnumerable<PplSessionSet> sets, bool allowUnchecked) =>
-        sets.Where(s => !s.IsExtraVolume && s.ActualWeight >= 0 && (s.IsCompleted || allowUnchecked))
+        var best = exercise.Sets.Where(s => !s.IsExtraVolume && s.ActualWeight >= 0 && s.ActualReps != 0)
             .OrderByDescending(s => s.IsCompleted)
-            .ThenByDescending(s => s.SetNumber)
+            .ThenByDescending(s => s.ActualWeight)
             .FirstOrDefault();
+        if (best is not null)
+            slot.CurrentWeight = best.ActualWeight;
+    }
 
     public async Task<bool> RemoveSetAsync(int setId)
     {
@@ -345,66 +356,59 @@ public class PplSessionService(AppDbContext db, ICurrentUserService userContext)
     private sealed record SessionExerciseRef(int Id, string ExerciseName);
     private sealed record CurrentSessionRef(int Id, DateTime OccurredOn, List<SessionExerciseRef> Exercises);
     private sealed record EarlierSetRow(string Name, int SessionId, DateTime OccurredOn, int SetNumber, int Reps, double? ActualWeight);
-    internal sealed record PreviousWorkingWeight(double Weight, PplPreviousSet? ProgressionSet);
+    internal sealed record PreviousWorkingWeight(double Weight, PplPreviousSet? ProgressionSet)
+    {
+        public double SuggestedWeight => ProgressionSet is null ? Weight : Math.Min(Weight + ProgressionStep, MaxWeight);
+    }
 
     public async Task<Dictionary<int, PplPreviousSet>> GetPreviousProgressionSetsAsync(int sessionId)
     {
-        var userId = await userContext.GetUserIdAsync();
-        var current = await db.PplSessions
-            .Where(s => s.Id == sessionId && s.Program.UserId == userId)
-            .Select(s => new
-            {
-                s.Id, s.PplProgramId, s.OccurredOn,
-                Exercises = s.Exercises.Where(e => e.PplExerciseSlotId != null)
-                    .Select(e => new SessionExerciseRef(e.Id, e.ExerciseName)).ToList()
-            })
-            .FirstOrDefaultAsync();
-        if (current is null || current.Exercises.Count == 0)
-            return [];
-
-        var byName = await FindPreviousWorkingWeightsAsync(db, userId, current.PplProgramId, current.Id, current.OccurredOn,
-            current.Exercises.Select(e => e.ExerciseName));
-        return current.Exercises
-            .Select(e => (e.Id, Set: byName.GetValueOrDefault(e.ExerciseName)?.ProgressionSet))
-            .Where(e => e.Set is not null)
-            .ToDictionary(e => e.Id, e => e.Set!);
+        var session = await GetSessionWithDetailsAsync(sessionId);
+        return session?.Exercises.Where(e => e.PplExerciseSlotId != null && e.PreviousProgressionSet != null)
+            .ToDictionary(e => e.Id, e => e.PreviousProgressionSet!) ?? [];
     }
 
     internal static async Task<Dictionary<string, PreviousWorkingWeight>> FindPreviousWorkingWeightsAsync(
-        AppDbContext db, string userId, int programId, int? beforeSessionId, DateTime occurredOn, IEnumerable<string> exerciseNames)
+        AppDbContext db, string userId, int programId, int beforeSessionId, DateTime occurredOn, IEnumerable<string> exerciseNames)
     {
         var names = exerciseNames.Select(n => n.ToLowerInvariant()).Distinct().ToList();
         if (names.Count == 0) return new(StringComparer.OrdinalIgnoreCase);
 
+        var history = await WorkingWeightHistory.LoadAsync(db, userId, occurredOn, beforeSessionId);
+        var result = new Dictionary<string, PreviousWorkingWeight>(StringComparer.OrdinalIgnoreCase);
+        foreach (var name in names)
+        {
+            if (history.FindHeaviest(name) is { } best)
+                result[name] = new PreviousWorkingWeight(best.Weight, null);
+        }
+
+        // Only the most recent attempt in this program can earn an increase.
         var earlier = await db.PplSessionExercises.AsNoTracking()
             .Where(e => e.Session.Program.UserId == userId
                 && e.Session.PplProgramId == programId
                 && (e.Session.OccurredOn < occurredOn
-                    || (e.Session.OccurredOn == occurredOn && (beforeSessionId == null || e.PplSessionId < beforeSessionId)))
+                    || (e.Session.OccurredOn == occurredOn && e.PplSessionId < beforeSessionId))
                 && names.Contains(e.ExerciseName.ToLower())
                 && (e.Session.IsSkipped || e.Sets.Any(s => !s.IsExtraVolume && s.ActualWeight >= 0
                     && (s.IsCompleted || e.Session.Status == WorkoutStatus.Completed))))
             .Select(e => new
             {
-                e.ExerciseName, e.Session.OccurredOn, e.PplSessionId, e.Session.IsSkipped, e.Session.Status,
+                e.ExerciseName, e.Session.OccurredOn, e.PplSessionId, e.Session.IsSkipped,
                 Sets = e.Sets.Where(s => !s.IsExtraVolume).ToList()
             })
             .ToListAsync();
 
-        var result = new Dictionary<string, PreviousWorkingWeight>(StringComparer.OrdinalIgnoreCase);
         foreach (var group in earlier.GroupBy(e => e.ExerciseName, StringComparer.OrdinalIgnoreCase))
         {
-            var ordered = group.OrderByDescending(e => e.OccurredOn).ThenByDescending(e => e.PplSessionId).ToList();
-            var lastTrained = ordered.FirstOrDefault(e => !e.IsSkipped);
-            if (lastTrained is null) continue;
+            var latest = group.OrderByDescending(e => e.OccurredOn).ThenByDescending(e => e.PplSessionId).First();
+            if (latest.IsSkipped || !result.TryGetValue(group.Key, out var best)
+                || FinalSetHitAllReps(latest.Sets) is not { ActualReps: int reps } final
+                || final.ActualWeight != best.Weight) continue;
 
-            var lastSet = LastWorkingSet(lastTrained.Sets, allowUnchecked: lastTrained.Status == WorkoutStatus.Completed);
-            if (lastSet?.ActualWeight is not double weight) continue;
-
-            var progression = !ordered[0].IsSkipped && FinalSetHitAllReps(lastTrained.Sets) is { ActualReps: int reps } final
-                ? new PplPreviousSet(final.SetNumber, reps, weight, lastTrained.OccurredOn)
-                : null;
-            result[group.Key] = new PreviousWorkingWeight(weight, progression);
+            result[group.Key] = best with
+            {
+                ProgressionSet = new PplPreviousSet(final.SetNumber, reps, best.Weight, latest.OccurredOn)
+            };
         }
         return result;
     }

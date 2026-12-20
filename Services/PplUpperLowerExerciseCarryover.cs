@@ -38,9 +38,9 @@ public static class PplUpperLowerExerciseCarryover
                 additions.AddRange(await AddLoggedExercisesAsync(db, userId, days));
                 if (additions.Count > 0)
                 {
-                    var history = await PplWeightHistory.LoadAsync(db, userId);
+                    var history = await WorkingWeightHistory.LoadAsync(db, userId);
                     foreach (var slot in additions.Where(s => !s.IsBodyweight))
-                        slot.CurrentWeight = slot.StartingWeight = history.FindLatest(slot.ExerciseName)?.Weight;
+                        slot.CurrentWeight = slot.StartingWeight = history.FindHeaviest(slot.ExerciseName)?.Weight;
                 }
             }
 

@@ -162,6 +162,55 @@ public sealed class PplUpperLowerTests
             s => s.ExerciseName == "Cable Fly");
     }
 
+    [Theory]
+    [InlineData(PplAddExerciseSource.Library)]
+    [InlineData(PplAddExerciseSource.Accessory)]
+    public async Task OneOffUpperDayPushdownsUsePushDayWeightAndLeaveDipsBodyweight(PplAddExerciseSource source)
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = await CreateDatabaseAsync(connection);
+        var user = new TestCurrentUserService("owner");
+        var programs = CreateProgramService(db, user);
+        var sessions = new PplSessionService(db, user);
+        var calculator = new WeightCalculator();
+        var swaps = new PplExerciseSwapService(db, user, new EstimatedStrengthService(db, calculator), calculator,
+            new AccessoryService(db, user));
+
+        var program = await programs.CreateProgramAsync("PPL UL", 5);
+        var days = await programs.GetWeekWorkoutTemplatesAsync(program.Id, 1);
+        var push = await programs.StartSessionAsync(program.Id, days.Single(d => d.DayType == PplDayType.Push).Id);
+        var pushdownSet = push.Exercises.Single(e => e.ExerciseName == "Tricep Pushdown").Sets.MinBy(s => s.SetNumber)!;
+        await sessions.UpdateSetAsync(pushdownSet.Id, 55, 13, true);
+        await LogSetAsync(sessions, push, "Tricep Pushdown", 45, 15);
+        await sessions.CompleteSessionAsync(push.Id);
+
+        var upper = await programs.StartSessionAsync(program.Id, days.Single(d => d.DayType == PplDayType.Upper).Id);
+        var dips = upper.Exercises.Single(e => e.ExerciseName == "Tricep Dips");
+        if (source == PplAddExerciseSource.Library)
+        {
+            var option = (await swaps.GetSwapOptionsAsync(dips.Id)).Single(o => o.Name == "Tricep Pushdown");
+            await swaps.SwapAsync(dips.Id, option.Id, PplSwapScope.ThisWorkout);
+        }
+        else
+        {
+            var option = (await swaps.GetAccessorySwapOptionsAsync(dips.Id)).Single(o => o.Name == "Tricep Pushdown");
+            await swaps.SwapToAccessoryAsync(dips.Id, option.AccessoryId, PplSwapScope.ThisWorkout);
+        }
+        db.ChangeTracker.Clear();
+
+        var details = (await sessions.GetSessionWithDetailsAsync(upper.Id))!;
+        var pushdown = details.Exercises.Single(e => e.ExerciseName == "Tricep Pushdown");
+        Assert.Equal(55, pushdown.SuggestedWeight);
+        Assert.False(pushdown.EffectiveIsBodyweight);
+        Assert.Equal("Tricep Dips", pushdown.ExerciseSlot!.ExerciseName);
+        Assert.True(pushdown.ExerciseSlot.IsBodyweight);
+
+        await sessions.UpdateSetAsync(pushdown.Sets.MinBy(s => s.SetNumber)!.Id, 60, 10, true, weightEdited: true);
+        Assert.All(pushdown.Sets, set => Assert.Equal(60, set.ActualWeight));
+        Assert.Null(pushdown.ExerciseSlot.CurrentWeight);
+    }
+
     [Fact]
     public async Task PplUpperLowerPrefillsOldWorkingWeightsAndPreservesBothSwapScopes()
     {
@@ -278,7 +327,7 @@ public sealed class PplUpperLowerTests
         Assert.Equal(1, plan.WeekNumber);
         Assert.Equal(5, plan.Days.Count);
         var upper = await programs.StartSessionAsync(active.Id, plan.Days.Single(d => d.DayType == PplDayType.Upper).DayTemplateId);
-        Assert.Equal(105, upper.Exercises.Single(e => e.ExerciseName == "Overhead Press").SuggestedWeight);
+        Assert.Equal(125, upper.Exercises.Single(e => e.ExerciseName == "Overhead Press").SuggestedWeight);
         await sessions.UpdateSessionDateAsync(upper.Id, today);
         await LogSetAsync(sessions, upper, "Overhead Press", 110, 8);
         await sessions.CompleteSessionAsync(upper.Id);
@@ -398,7 +447,7 @@ public sealed class PplUpperLowerTests
         Assert.Equal(0, await db.PplSessions.CountAsync());
 
         var pplWorkout = await programs.GetOrCreateNextSessionAsync(upperLower.Id);
-        Assert.Equal(160, pplWorkout.Exercises.Single(e => e.ExerciseName == "Barbell Bench Press").SuggestedWeight);
+        Assert.Equal(170, pplWorkout.Exercises.Single(e => e.ExerciseName == "Barbell Bench Press").SuggestedWeight);
         await sessions.StartSessionAsync(pplWorkout.Id);
         await LogSetAsync(sessions, pplWorkout, "Barbell Bench Press", 160, 8);
 

@@ -336,7 +336,7 @@ else
                     </div>
                     @if (suggestedUsage is not null)
                     {
-                        <p class="text-muted mb-1" style="font-size:var(--text-sm)">Last used@(suggestedUsage.Source is null ? "" : $" in {suggestedUsage.Source}")@(suggestedUsage.LastPerformed is DateTime lastDate ? $" ({lastDate:MMM d})" : ""): @suggestedUsage.Weight lbs · @suggestedUsage.Sets × @suggestedUsage.Reps</p>
+                        <p class="text-muted mb-1" style="font-size:var(--text-sm)">@(suggestedUsage.Weight > 0 ? "Heaviest" : "Last used")@(suggestedUsage.Source is null ? "" : $" in {suggestedUsage.Source}")@(suggestedUsage.LastPerformed is DateTime lastDate ? $" ({lastDate:MMM d})" : ""): @suggestedUsage.Weight lbs · @suggestedUsage.Sets × @suggestedUsage.Reps</p>
                     }
                     <div class="acc-inputs-row">
                         <div class="form-group">

@@ -119,7 +119,7 @@
         <div class="setup-card mt-3">
             <div class="preview-title" style="margin-bottom:var(--space-2)">Set Your Starting Weights</div>
             <p class="option-hint" style="margin-bottom:var(--space-4)">
-                Starting weights use your workout history when available. You can edit any weight or choose a logged accessory as an alternate source.
+                Each exercise starts at your heaviest logged working weight when available. You can choose a higher starting weight or adjust individual sets during a workout.
             </p>
             @foreach (var day in createdProgram.DayTemplates.OrderBy(d => d.OrderInWeek))
             {
@@ -137,7 +137,7 @@
                             }
                             else
                             {
-                                <input class="form-control" style="max-width:110px" type="number" min="0" step="any"
+                                <input class="form-control" style="max-width:110px" type="number" min="@(pplStartingWeights.GetValueOrDefault(slot.Id)?.Weight ?? 0)" step="any"
                                        aria-label="@($"Day {day.OrderInWeek}, {slot.ExerciseName} starting weight in pounds")"
                                        placeholder="Optional"
                                        @bind="startingWeightDraft[slot.Id]" />
@@ -162,14 +162,14 @@
                                         <optgroup label="Likely matches">
                                             @foreach (var r in ranked.Where(r => r.Score >= ExerciseNameMatcher.SuggestThreshold))
                                             {
-                                                <option value="@r.Option.AccessoryId">@FormatOption(r.Option, slot)</option>
+                                                <option value="@r.Option.AccessoryId">@FormatOption(r.Option)</option>
                                             }
                                         </optgroup>
                                     }
                                     <optgroup label="All logged accessories">
                                         @foreach (var r in ranked.Where(r => r.Score < ExerciseNameMatcher.SuggestThreshold))
                                         {
-                                            <option value="@r.Option.AccessoryId">@FormatOption(r.Option, slot)</option>
+                                            <option value="@r.Option.AccessoryId">@FormatOption(r.Option)</option>
                                         }
                                     </optgroup>
                                 </select>
@@ -258,7 +258,7 @@
 
     private async Task MatchAccessoriesAsync()
     {
-        accessoryOptions = await AccessoryService.GetLatestWeightsAsync();
+        accessoryOptions = await AccessoryService.GetHeaviestWeightsAsync();
         rankedOptions.Clear();
         accessorySource.Clear();
         autoMatched.Clear();
@@ -278,7 +278,7 @@
             if (slot.StartingWeight is null && best.Score >= ExerciseNameMatcher.AutoMatchThreshold)
             {
                 accessorySource[slot.Id] = best.Option.AccessoryId;
-                startingWeightDraft[slot.Id] = FormatWeight(best.Option.WeightForRepRange(slot.RepsMin, slot.RepsMax));
+                startingWeightDraft[slot.Id] = FormatWeight(best.Option.Weight);
                 autoMatched.Add(slot.Id);
             }
         }
@@ -296,15 +296,11 @@
         }
 
         accessorySource[slot.Id] = option.AccessoryId;
-        startingWeightDraft[slot.Id] = FormatWeight(option.WeightForRepRange(slot.RepsMin, slot.RepsMax));
+        startingWeightDraft[slot.Id] = FormatWeight(Math.Max(option.Weight, pplStartingWeights.GetValueOrDefault(slot.Id)?.Weight ?? 0));
     }
 
-    private static string FormatOption(AccessoryWeightOption option, PplExerciseSlot slot)
-    {
-        var target = option.WeightForRepRange(slot.RepsMin, slot.RepsMax);
-        var logged = $"{option.Name}: {option.Weight:0.#} lb × {option.Reps} ({option.LastUsed:MMM d})";
-        return target == option.Weight ? logged : $"{logged} → {target:0.#} lb";
-    }
+    private static string FormatOption(AccessoryWeightOption option) =>
+        $"{option.Name} · {option.Weight:0.##} lb × {option.Reps} ({option.LastUsed:MMM d})";
 
     private static string? FormatWeight(double? weight) =>
         weight?.ToString(System.Globalization.CultureInfo.InvariantCulture);

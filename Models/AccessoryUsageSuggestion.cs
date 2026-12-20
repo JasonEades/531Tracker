@@ -1,19 +1,10 @@
 namespace FiveThreeOneTracker.Models;
 
-/// <summary>The most recent logged working weight for an accessory the user can see.</summary>
+/// <summary>The heaviest logged weight for an accessory.</summary>
 public sealed record AccessoryWeightOption(int AccessoryId, string Name, double Weight, int Reps, DateTime LastUsed)
 {
-    /// <summary>
-    /// Working weight for a PPL rep range: the logged weight when its reps already fall in the range,
-    /// otherwise an Epley-equivalent load for the top of the range, rounded to 2.5 lb.
-    /// </summary>
-    public double WeightForRepRange(int repsMin, int repsMax)
-    {
-        if (Reps >= repsMin && Reps <= repsMax) return Weight;
-        var oneRepMax = Weight * (1 + Reps / 30.0);
-        var target = oneRepMax / (1 + repsMax / 30.0);
-        return Math.Max(2.5, Math.Round(target / 2.5) * 2.5);
-    }
+    public int Sets { get; init; }
+    public string? Notes { get; init; }
 }
 
 public sealed class AccessoryUsageSuggestion
@@ -24,7 +15,7 @@ public sealed class AccessoryUsageSuggestion
     public string? Notes { get; init; }
     public DateTime? LastPerformed { get; init; }
 
-    /// <summary>Program the values came from when the exercise was never logged as a 5/3/1 accessory (e.g. "PPL").</summary>
+    /// <summary>Program supplying the weight when it came from outside the accessory log.</summary>
     public string? Source { get; init; }
 }
 

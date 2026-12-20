@@ -17,14 +17,16 @@ public class PplSessionExercise
     /// <summary>Muscle group of a session-only exercise (plan exercises use their slot's).</summary>
     public MuscleGroup? AddedMuscleGroup { get; set; }
 
-    /// <summary>Whether a session-only exercise is bodyweight (plan exercises use their slot's).</summary>
+    /// <summary>Bodyweight setting for an exercise added or swapped into just this session.</summary>
     public bool AddedIsBodyweight { get; set; }
 
     public bool IsAddedToSession => PplExerciseSlotId is null && ExerciseSlot is null;
 
     public MuscleGroup? EffectiveMuscleGroup => ExerciseSlot?.MuscleGroup ?? AddedMuscleGroup;
 
-    public bool EffectiveIsBodyweight => ExerciseSlot?.IsBodyweight ?? AddedIsBodyweight;
+    public bool EffectiveIsBodyweight => ExerciseSlot is null || IsOneOffSwap
+        ? AddedIsBodyweight
+        : ExerciseSlot.IsBodyweight;
 
     /// <summary>True when a plan exercise was swapped for a different one in this session only.</summary>
     public bool IsOneOffSwap => ExerciseSlot is not null
@@ -43,6 +45,16 @@ public class PplSessionExercise
 
     /// <summary>Weight planned at session creation. Null means the user has not established a starting weight.</summary>
     public double? SuggestedWeight { get; set; }
+
+    [NotMapped]
+    public double? PreviousHeaviestWeight { get; set; }
+
+    [NotMapped]
+    public PplPreviousSet? PreviousProgressionSet { get; set; }
+
+    /// <summary>Older open workouts may have been planned below the best working weight.</summary>
+    public double? EffectiveSuggestedWeight => EffectiveIsBodyweight ? null
+        : PreviousHeaviestWeight is double best ? Math.Max(best, SuggestedWeight ?? 0) : SuggestedWeight;
 
     public int OrderInSession { get; set; }
 

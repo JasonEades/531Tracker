@@ -104,6 +104,89 @@ public sealed class CrossProgramHistoryTests
     }
 
     [Fact]
+    public async Task HeaviestWeightSurvivesALighterSessionAcrossAccessoriesPplAndFullBody()
+    {
+        await using var connection = await OpenAsync();
+        await using var db = await CreateContextAsync(connection);
+        var user = new TestCurrentUserService("owner");
+        var sessions = new PplSessionService(db, user);
+        var programs = CreateProgramService(db, "owner");
+        var accessories = new AccessoryService(db, user);
+        var date = DateTime.UtcNow.Date;
+        await SeedAccessoryLogAsync(db, "owner", "Bench Press", 175, 4, date.AddDays(-10));
+        await SeedAccessoryLogAsync(db, "intruder", "Bench Press", 300, 4, date.AddDays(-9));
+        var accessory = await db.Accessories.SingleAsync(a => a.UserId == "owner" && a.Name == "Bench Press");
+
+        var full = await programs.CreateProgramAsync("Full Body", 3, split: TrainingSplit.FullBody);
+        var days = await programs.GetWeekWorkoutTemplatesAsync(full.Id, 1);
+        var first = await programs.StartSessionAsync(full.Id, days[0].Id);
+        var bench = first.Exercises.Single(e => e.ExerciseName == "Barbell Bench Press");
+        Assert.Equal(175, bench.SuggestedWeight);
+        await sessions.UpdateSetAsync(bench.Sets.Last().Id, 185, 5, true);
+        await sessions.CompleteSessionAsync(first.Id);
+
+        var ppl = await programs.CreateProgramAsync("PPL", 3);
+        var push = await programs.GetOrCreateNextSessionAsync(ppl.Id);
+        var lighter = push.Exercises.Single(e => e.ExerciseName == bench.ExerciseName);
+        Assert.Equal(185, lighter.SuggestedWeight);
+        await sessions.UpdateSetAsync(lighter.Sets.MaxBy(s => s.SetNumber)!.Id, 145, lighter.RepsMax, true);
+        await sessions.CompleteSessionAsync(push.Id);
+        db.ChangeTracker.Clear();
+
+        var suggestion = await accessories.GetSuggestedUsageAsync(accessory.Id);
+        Assert.Equal(185, suggestion!.Weight);
+        Assert.Equal("Full Body", suggestion.Source);
+        Assert.Equal(5, suggestion.Reps);
+        await programs.SetActiveProgramAsync(full.Id);
+        var next = await programs.StartSessionAsync(full.Id, days[2].Id);
+        Assert.Equal(185, next.Exercises.Single(e => e.ExerciseName == bench.ExerciseName).SuggestedWeight);
+    }
+
+    [Fact]
+    public async Task OpenWorkoutUsesEarlierBestWithoutChangingTheSnapshotOrEnteredWeights()
+    {
+        await using var connection = await OpenAsync();
+        await using var db = await CreateContextAsync(connection);
+        var (_, _, open) = await SeedPplProgramAsync(db, "owner", loggedWeight: 130);
+        var exercise = open.Exercises.Single();
+        exercise.SuggestedWeight = 95;
+        await SeedAccessoryLogAsync(db, "owner", "Lat Pulldown", 160, 8, open.OccurredOn.AddDays(1));
+        db.ChangeTracker.Clear();
+
+        var sessions = new PplSessionService(db, new TestCurrentUserService("owner"));
+        var loaded = (await sessions.GetSessionWithDetailsAsync(open.Id))!.Exercises.Single();
+        Assert.Equal(130, loaded.EffectiveSuggestedWeight);
+        Assert.Equal(95, loaded.SuggestedWeight);
+        var last = loaded.Sets.MaxBy(s => s.SetNumber)!;
+        await sessions.UpdateSetAsync(last.Id, 110, last.TargetReps, true, weightEdited: true);
+        Assert.Equal(110, last.ActualWeight);
+        Assert.Equal(130, PplSessionService.NextWeightAfterTarget(loaded));
+    }
+
+    [Fact]
+    public async Task AccessoryMatchKeepsTheHeaviestLoadAcrossRepRangesAndLowerSetupValues()
+    {
+        await using var connection = await OpenAsync();
+        await using var db = await CreateContextAsync(connection);
+        var date = DateTime.UtcNow.Date;
+        await SeedAccessoryLogAsync(db, "owner", "Cable Tricep Pushdown", 65, 5, date.AddDays(-5));
+        await SeedAccessoryLogAsync(db, "owner", "Cable Tricep Pushdown", 50, 12, date.AddDays(-1));
+        await SeedAccessoryLogAsync(db, "owner", "Overhead Tricep Extension", 100, 8, date.AddDays(-1));
+        await SeedPplProgramAsync(db, "owner", loggedName: "Tricep Pushdown", loggedWeight: 45);
+        await SeedAccessoryLogAsync(db, "owner", "Dumbbell Tricep Pushdown", 90, 8, date.AddDays(-1));
+
+        var programs = CreateProgramService(db, "owner");
+        var setup = await programs.CreateProgramWithWeightsAsync("PPL", 5);
+        var slot = setup.Program.DayTemplates.SelectMany(d => d.ExerciseSlots)
+            .Single(s => s.ExerciseName == "Tricep Pushdown");
+        Assert.Equal(65, slot.StartingWeight);
+        Assert.Equal(5, setup.StartingWeights[slot.Id].LoggedReps);
+        await programs.ConfigureStartingWeightsAsync(setup.Program.Id, new Dictionary<int, double?> { [slot.Id] = 45 });
+        var push = await programs.GetOrCreateNextSessionAsync(setup.Program.Id);
+        Assert.Equal(65, push.Exercises.Single(e => e.ExerciseName == slot.ExerciseName).SuggestedWeight);
+    }
+
+    [Fact]
     public async Task StartingEstimatesIncludeAccessoryLogsWithFuzzyNames()
     {
         await using var connection = await OpenAsync();

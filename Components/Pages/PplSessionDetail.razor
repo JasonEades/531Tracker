@@ -163,7 +163,7 @@ else
                             {
                                 <span class="badge badge-muted" title="Plan exercise: @exercise.ExerciseSlot!.ExerciseName">⇄ Swapped for this workout</span>
                             }
-                             @if (!exercise.SuggestedWeight.HasValue && !exercise.EffectiveIsBodyweight)
+                             @if (!exercise.EffectiveSuggestedWeight.HasValue && !exercise.EffectiveIsBodyweight)
                              {
                                  <span class="badge badge-warning">⚠ Starting weight not set</span>
                              }
@@ -220,7 +220,7 @@ else
                                 }
                                 @if (VisibleSwapAccessories.Any())
                                 {
-                                    <optgroup label="Your accessories (last weight)">
+                                    <optgroup label="Your accessories (heaviest weight)">
                                         @foreach (var option in VisibleSwapAccessories)
                                         {
                                             <option value="a:@option.AccessoryId">@FormatAccessoryOption(option)</option>
@@ -273,19 +273,19 @@ else
                 }
                 @{
                     var canProgress = !exercise.EffectiveIsBodyweight && exercise.ExerciseSlot is not null && !exercise.IsOneOffSwap;
-                    var hitAll = canProgress ? PplSessionService.FinalSetHitAllReps(exercise.Sets) : null;
-                    var prevFinal = previousProgressionSets.GetValueOrDefault(exercise.Id);
-                    var bumped = canProgress && hitAll is null && prevFinal?.Weight is double pw
-                        && exercise.SuggestedWeight is double sw && sw > pw
+                    var nextWeight = PplSessionService.NextWeightAfterTarget(exercise);
+                    var prevFinal = exercise.PreviousProgressionSet;
+                    var bumped = canProgress && nextWeight is null && prevFinal?.Weight is double pw
+                        && exercise.EffectiveSuggestedWeight is double sw && sw > pw
                         && Math.Abs(sw - Math.Min(pw + PplSessionService.ProgressionStep, PplSessionService.MaxWeight)) < 0.01;
                 }
-                @if (hitAll?.ActualWeight is double workWeight && workWeight < PplSessionService.MaxWeight)
+                @if (nextWeight is double suggestion)
                 {
-                    <div class="ppl-progress-hint">💪 You hit every rep on your final working set. Next session suggestion is <strong>@DisplayWeight(Math.Min(workWeight + PplSessionService.ProgressionStep, PplSessionService.MaxWeight)) lbs</strong>.</div>
+                    <div class="ppl-progress-hint">💪 You hit every rep on your final working set. Next session suggestion is <strong>@DisplayWeight(suggestion) lbs</strong>.</div>
                 }
                 else if (bumped)
                 {
-                    <div class="ppl-progress-hint">⬆ +@DisplayWeight(exercise.SuggestedWeight - prevFinal!.Weight) lbs today. On @prevFinal.OccurredOn.ToString("MMM d"), you hit every rep on your final working set at <strong>@prevFinal.Reps × @DisplayWeight(prevFinal.Weight) lbs</strong>.</div>
+                    <div class="ppl-progress-hint">⬆ +@DisplayWeight(exercise.EffectiveSuggestedWeight - prevFinal!.Weight) lbs today. On @prevFinal.OccurredOn.ToString("MMM d"), you hit every rep on your final working set at <strong>@prevFinal.Reps × @DisplayWeight(prevFinal.Weight) lbs</strong>.</div>
                 }
                 @if (session.Status != WorkoutStatus.Completed)
                 {
@@ -325,7 +325,7 @@ else
                                 }
                                 @if (VisibleAddAccessories.Any())
                                 {
-                                    <optgroup label="Your accessories (last weight)">
+                                    <optgroup label="Your accessories (heaviest weight)">
                                         @foreach (var option in VisibleAddAccessories)
                                         {
                                             <option value="a:@option.AccessoryId">@FormatAccessoryOption(option)</option>
@@ -392,7 +392,6 @@ else
     private int restRemaining;
     private Timer? restTimer;
     private Dictionary<int, Dictionary<int, PplPreviousSet>> previousSets = [];
-    private Dictionary<int, PplPreviousSet> previousProgressionSets = [];
     private Dictionary<int, IReadOnlyList<PplPreviousSet>> sameWeightHistory = [];
 
     /// <summary>Most recent earlier result for this set number at the set's current weight (any weight for bodyweight).</summary>
@@ -545,8 +544,8 @@ else
     }
 
     private static string FormatAccessoryOption(PplAccessorySwapOption option) =>
-        option.LastWeight is double weight
-            ? $"{option.Name} — last {DisplayWeight(weight)} lbs{(option.LastReps is int reps ? $" × {reps}" : "")}"
+        option.HeaviestWeight is double weight
+            ? $"{option.Name} — heaviest {DisplayWeight(weight)} lbs{(option.Reps is int reps ? $" × {reps}" : "")}"
             : $"{option.Name} — no weight logged yet";
 
     private async Task OpenSwap(int sessionExerciseId)
@@ -628,7 +627,6 @@ else
     {
         session = await SessionService.GetSessionWithDetailsAsync(SessionId);
         previousSets = session is null ? [] : await SessionService.GetPreviousSetsAsync(SessionId);
-        previousProgressionSets = session is null ? [] : await SessionService.GetPreviousProgressionSetsAsync(SessionId);
         sameWeightHistory = session is null ? [] : await SessionService.GetSameWeightPreviousSetsAsync(SessionId);
         if (session is not null)
         {
@@ -735,7 +733,7 @@ else
     {
         var bodyweight = exercise.EffectiveIsBodyweight;
         var readOnly = session!.Status == WorkoutStatus.Completed;
-        var weight = bodyweight ? null : readOnly ? set.ActualWeight : set.ActualWeight ?? exercise.SuggestedWeight;
+        var weight = bodyweight ? null : readOnly ? set.ActualWeight : set.ActualWeight ?? exercise.EffectiveSuggestedWeight;
         var label = set.IsExtraVolume ? $"Extra set {set.SetNumber}" : $"Set {set.SetNumber}";
         var last = previousSets.GetValueOrDefault(exercise.Id)?.GetValueOrDefault(set.SetNumber);
         (string? Latest, string? SameLoad) History(double? editedWeight)
@@ -772,7 +770,7 @@ else
     private async Task SaveSet(PplSessionExercise exercise, PplSessionSet set, WorkoutSetLogger.Entry entry)
     {
         var weightEdited = !exercise.EffectiveIsBodyweight && entry.Weight.HasValue
-            && entry.Weight != (set.ActualWeight ?? exercise.SuggestedWeight);
+            && entry.Weight != (set.ActualWeight ?? exercise.EffectiveSuggestedWeight);
         var startTimer = !set.IsCompleted && entry.IsLogged;
         await SessionService.UpdateSetAsync(set.Id, entry.Weight, entry.Reps, entry.IsLogged, weightEdited);
         if (weightEdited)

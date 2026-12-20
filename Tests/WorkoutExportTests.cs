@@ -146,7 +146,7 @@ public sealed class WorkoutExportTests
     }
 
     [Fact]
-    public async Task PplStartingWeightsUseEstimatedOneRepMaxesFromCompleted531Workouts()
+    public async Task PplStartingWeightsUseActualWorkingWeightsFromCompleted531Workouts()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
@@ -178,8 +178,8 @@ public sealed class WorkoutExportTests
             .Single(slot => slot.ExerciseName == "Barbell Bench Press");
 
         Assert.Equal(200, new WeightCalculator().CalculateEstimated1RM(170, 5));
-        Assert.Equal(160, benchSlot.StartingWeight);
-        Assert.Equal(160, benchSlot.CurrentWeight);
+        Assert.Equal(170, benchSlot.StartingWeight);
+        Assert.Equal(170, benchSlot.CurrentWeight);
     }
 
     [Fact]
@@ -1021,7 +1021,7 @@ public sealed class WorkoutExportTests
     }
 
     [Fact]
-    public async Task FirstPplProgramUsesMostRecent531CycleNotAllTimeBest()
+    public async Task FirstPplProgramUsesHeaviest531WorkingWeightAcrossCycles()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
@@ -1040,8 +1040,7 @@ public sealed class WorkoutExportTests
         var details = await service.GetProgramWithDetailsAsync(program.Id);
         var benchSlot = details!.DayTemplates.SelectMany(d => d.ExerciseSlots).Single(s => s.ExerciseName == "Barbell Bench Press");
 
-        // Most recent cycle: 170x5 → e1RM 200 → 200 / (1 + 8/30) ≈ 160 (the older 245 e1RM would give 195).
-        Assert.Equal(160, benchSlot.StartingWeight);
+        Assert.Equal(210, benchSlot.StartingWeight);
     }
 
     [Theory]
@@ -1355,9 +1354,9 @@ public sealed class WorkoutExportTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => otherSwap.RemoveAddedExerciseAsync(addedPlank.Id));
         await swap.RemoveAddedExerciseAsync(addedPlank.Id);
 
-        // Log 50 then 60 and finish: the plan isn't touched and the session counts toward history and the dashboard.
+        // Log 70 then 60 and finish: the plan isn't touched and the session counts toward history and the dashboard.
         var sets = crunchExercise.Sets.OrderBy(s => s.SetNumber).ToList();
-        await sessionService.UpdateSetAsync(sets[0].Id, 50, 15, true);
+        await sessionService.UpdateSetAsync(sets[0].Id, 70, 15, true);
         await sessionService.UpdateSetAsync(sets[1].Id, 60, 12, true);
         await sessionService.CompleteSessionAsync(session.Id);
         context.ChangeTracker.Clear();
@@ -1368,12 +1367,12 @@ public sealed class WorkoutExportTests
         var analytics = await new DashboardAnalyticsService(context, user, calculator).GetDashboardAsync();
         Assert.Contains(analytics.StrengthProgress, s => s.ExerciseName == "Cable Crunch");
 
-        // The next session doesn't include it, but adding it again starts from the final weight with "last time" reps.
+        // The next session doesn't include it, but adding it again starts from the heaviest weight with "last time" reps.
         var next = await programService.GetOrCreateNextSessionAsync(program.Id);
         context.ChangeTracker.Clear();
         Assert.DoesNotContain((await sessionService.GetSessionWithDetailsAsync(next.Id))!.Exercises, e => e.ExerciseName == "Cable Crunch");
         var again = await swap.AddExerciseAsync(next.Id, new PplAddExerciseRequest(PplAddExerciseSource.Library, crunch.Id, 2, 12, 15));
-        Assert.Equal(60, again.SuggestedWeight);
+        Assert.Equal(70, again.SuggestedWeight);
         var previous = await sessionService.GetPreviousSetsAsync(next.Id);
         Assert.Equal(12, previous[again.Id][2].Reps);
     }
@@ -1413,10 +1412,17 @@ public sealed class WorkoutExportTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => otherSwap.SwapAsync(incline.Id, pushUp.Id, PplSwapScope.ThisWorkout));
 
         // One-off: session snapshot changes, the plan exercise and its weight stay on the original exercise.
+        await swap.SwapAsync(incline.Id, pushUp.Id, PplSwapScope.ThisWorkout);
+        context.ChangeTracker.Clear();
+        var bodyweightSwap = (await sessionService.GetSessionWithDetailsAsync(session.Id))!.Exercises.Single(e => e.Id == incline.Id);
+        Assert.True(bodyweightSwap.EffectiveIsBodyweight);
+        Assert.False(bodyweightSwap.ExerciseSlot!.IsBodyweight);
+
         await swap.SwapAsync(incline.Id, chestOptions.Single(o => o.Name == "Dumbbell Fly").Id, PplSwapScope.ThisWorkout);
         context.ChangeTracker.Clear();
         var oneOff = await context.PplSessionExercises.Include(e => e.ExerciseSlot).Include(e => e.Sets).SingleAsync(e => e.Id == incline.Id);
         Assert.Equal("Dumbbell Fly", oneOff.ExerciseName);
+        Assert.False(oneOff.EffectiveIsBodyweight);
         Assert.Equal("Incline DB Press", oneOff.ExerciseSlot!.ExerciseName);
         var planWeight = oneOff.ExerciseSlot.CurrentWeight;
         foreach (var set in oneOff.Sets)
@@ -1578,7 +1584,7 @@ public sealed class WorkoutExportTests
     }
 
     [Fact]
-    public async Task PplSwapToGenericAccessoryStartsFromLastUsedWeight()
+    public async Task PplSwapToGenericAccessoryStartsFromHeaviestWeight()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
@@ -1601,7 +1607,7 @@ public sealed class WorkoutExportTests
         var theirs = new Accessory { UserId = "other", Name = "Their Secret Press" };
         context.Accessories.AddRange(landmine, neverLogged, rower, theirs);
         context.AccessoryHistory.AddRange(
-            new AccessoryHistory { Accessory = landmine, UserId = "owner", Weight = 70, Reps = 10, Sets = 3, RecordedAt = new DateTime(2026, 9, 1) },
+            new AccessoryHistory { Accessory = landmine, UserId = "owner", Weight = 80, Reps = 10, Sets = 3, RecordedAt = new DateTime(2026, 9, 1) },
             new AccessoryHistory { Accessory = landmine, UserId = "owner", Weight = 75, Reps = 6, Sets = 3, RecordedAt = new DateTime(2026, 10, 1) },
             new AccessoryHistory { Accessory = landmine, UserId = "other", Weight = 200, Reps = 10, Sets = 3, RecordedAt = new DateTime(2026, 10, 20) });
         await context.SaveChangesAsync();
@@ -1614,8 +1620,8 @@ public sealed class WorkoutExportTests
 
         var accessoryOptions = await swap.GetAccessorySwapOptionsAsync(incline.Id);
         var landmineOption = accessoryOptions.Single(o => o.AccessoryId == landmine.Id);
-        Assert.Equal(75, landmineOption.LastWeight);
-        Assert.Contains(accessoryOptions, o => o.AccessoryId == neverLogged.Id && o.LastWeight == null);
+        Assert.Equal(80, landmineOption.HeaviestWeight);
+        Assert.Contains(accessoryOptions, o => o.AccessoryId == neverLogged.Id && o.HeaviestWeight == null);
         Assert.DoesNotContain(accessoryOptions, o => o.AccessoryId == rower.Id || o.AccessoryId == theirs.Id);
         Assert.Empty(await otherSwap.GetAccessorySwapOptionsAsync(incline.Id));
 
@@ -1623,12 +1629,12 @@ public sealed class WorkoutExportTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => swap.SwapToAccessoryAsync(incline.Id, theirs.Id, PplSwapScope.ThisWorkout));
         await Assert.ThrowsAsync<InvalidOperationException>(() => swap.SwapToAccessoryAsync(incline.Id, rower.Id, PplSwapScope.ThisWorkout));
 
-        // One-off: starts at the most recent logged weight; the plan slot is untouched.
+        // One-off: starts at the heaviest logged weight; the plan slot is untouched.
         await swap.SwapToAccessoryAsync(incline.Id, landmine.Id, PplSwapScope.ThisWorkout);
         context.ChangeTracker.Clear();
         var oneOff = await context.PplSessionExercises.Include(e => e.ExerciseSlot).SingleAsync(e => e.Id == incline.Id);
         Assert.Equal("Landmine Press", oneOff.ExerciseName);
-        Assert.Equal(75, oneOff.SuggestedWeight);
+        Assert.Equal(80, oneOff.SuggestedWeight);
         Assert.Equal("Incline DB Press", oneOff.ExerciseSlot!.ExerciseName);
 
         // Permanent: the plan slot becomes the accessory, keeping its muscle group.

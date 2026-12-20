@@ -12,9 +12,10 @@ public sealed class PplWeightCarryForwardTests
     [Theory]
     [InlineData(120, false, 120)]
     [InlineData(120, true, 125)]
-    [InlineData(85, false, 85)]
-    [InlineData(0, false, 0)]
-    public async Task SameExerciseOnAnotherDayUsesLastWorkingSet(double finalWeight, bool hitTarget, double expectedWeight)
+    [InlineData(85, false, 100)]
+    [InlineData(85, true, 100)]
+    [InlineData(0, false, 100)]
+    public async Task SameExerciseOnAnotherDayUsesHeaviestWorkingSet(double finalWeight, bool hitTarget, double expectedWeight)
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
@@ -40,19 +41,21 @@ public sealed class PplWeightCarryForwardTests
         var final = sets[^1];
         await sessions.UpdateSetAsync(final.Id, finalWeight, hitTarget ? final.TargetReps : final.TargetReps - 1, true);
         var extra = (await sessions.AddSetAsync(exercise.Id))!;
-        await sessions.UpdateSetAsync(extra.Id, 75, extra.TargetReps, true);
+        await sessions.UpdateSetAsync(extra.Id, 250, extra.TargetReps, true);
+        if (hitTarget)
+            Assert.Equal(expectedWeight, PplSessionService.NextWeightAfterTarget(exercise));
         await sessions.CompleteSessionAsync(first.Id);
         db.ChangeTracker.Clear();
 
         var overview = (await programs.GetProgramOverviewAsync(program.Id))!;
         var previewSlot = overview.CurrentSchedule.Days.SelectMany(d => d.ExerciseSlots).Single(s => s.Id == staleSlot.Id);
-        Assert.Equal(finalWeight, previewSlot.CurrentWeight);
+        Assert.Equal(Math.Max(100, finalWeight), previewSlot.CurrentWeight);
 
         var next = await programs.StartSessionAsync(program.Id, pushB.Id);
         var nextExercise = next.Exercises.Single(e => e.ExerciseName == "Overhead Press");
         Assert.Equal(expectedWeight, nextExercise.SuggestedWeight);
         var progression = await sessions.GetPreviousProgressionSetsAsync(next.Id);
-        if (hitTarget)
+        if (hitTarget && finalWeight >= 100)
             Assert.Equal(finalWeight, progression[nextExercise.Id].Weight);
         else
             Assert.False(progression.ContainsKey(nextExercise.Id));

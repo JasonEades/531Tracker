@@ -13,7 +13,7 @@ namespace FiveThreeOneTracker.Tests;
 public sealed class AccessoryTests
 {
     [Fact]
-    public async Task SuggestedUsageUsesLatestWorkoutValuesIncludingNotes()
+    public async Task SuggestedUsageUsesHeaviestWorkoutValuesIncludingNotes()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
@@ -43,15 +43,15 @@ public sealed class AccessoryTests
             Weight = 100,
             Reps = 10,
             Sets = 3,
-            Notes = "Earlier notes"
+            IsCompleted = true, Notes = "Earlier notes"
         });
         latestWorkout.WorkoutAccessories.Add(new WorkoutAccessory
         {
             Accessory = accessory,
-            Weight = 110,
+            Weight = 90,
             Reps = 8,
             Sets = 4,
-            Notes = "Latest notes"
+            IsCompleted = true, Notes = "Latest notes"
         });
         context.Cycles.Add(cycle);
         context.Workouts.AddRange(earlierWorkout, latestWorkout);
@@ -66,10 +66,10 @@ public sealed class AccessoryTests
         var suggestion = await service.GetSuggestedUsageAsync(accessory.Id);
 
         Assert.NotNull(suggestion);
-        Assert.Equal(110, suggestion!.Weight);
-        Assert.Equal(8, suggestion.Reps);
-        Assert.Equal(4, suggestion.Sets);
-        Assert.Equal("Latest notes", suggestion.Notes);
+        Assert.Equal(100, suggestion!.Weight);
+        Assert.Equal(10, suggestion.Reps);
+        Assert.Equal(3, suggestion.Sets);
+        Assert.Equal("Earlier notes", suggestion.Notes);
     }
 
     [Fact]
@@ -177,7 +177,7 @@ public sealed class AccessoryTests
     }
 
     [Fact]
-    public async Task LatestAccessoryWeightsAreUserScopedAndUseMostRecentEntry()
+    public async Task HeaviestAccessoryWeightsAreUserScopedAndIgnoreUnfinishedSets()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
@@ -192,15 +192,15 @@ public sealed class AccessoryTests
         var otherCycle = new Cycle { UserId = "other-user", Name = "Theirs" };
         var ownWorkout = new Workout { Week = new Week { Cycle = ownCycle, WeekNumber = WeekNumber.Week1 }, MainLiftType = LiftType.Squat, OccurredOn = new DateTime(2026, 9, 1) };
         var otherWorkout = new Workout { Week = new Week { Cycle = otherCycle, WeekNumber = WeekNumber.Week1 }, MainLiftType = LiftType.Squat, OccurredOn = new DateTime(2026, 10, 1) };
-        ownWorkout.WorkoutAccessories.Add(new WorkoutAccessory { Accessory = facePull, Weight = 40, Reps = 15, Sets = 3 });
-        otherWorkout.WorkoutAccessories.Add(new WorkoutAccessory { Accessory = facePull, Weight = 200, Reps = 15, Sets = 3 });
-        otherWorkout.WorkoutAccessories.Add(new WorkoutAccessory { Accessory = otherPrivate, Weight = 60, Reps = 10, Sets = 3 });
+        ownWorkout.WorkoutAccessories.Add(new WorkoutAccessory { Accessory = facePull, Weight = 90, Reps = 15, Sets = 3 });
+        otherWorkout.WorkoutAccessories.Add(new WorkoutAccessory { Accessory = facePull, IsCompleted = true, Weight = 200, Reps = 15, Sets = 3 });
+        otherWorkout.WorkoutAccessories.Add(new WorkoutAccessory { Accessory = otherPrivate, IsCompleted = true, Weight = 60, Reps = 10, Sets = 3 });
         context.Workouts.AddRange(ownWorkout, otherWorkout);
         context.AccessoryHistory.Add(new AccessoryHistory { Accessory = facePull, UserId = "test-user", Weight = 45, Reps = 15, Sets = 3, RecordedAt = new DateTime(2026, 9, 10) });
         context.AccessoryHistory.Add(new AccessoryHistory { Accessory = facePull, UserId = "other-user", Weight = 300, Reps = 15, Sets = 3, RecordedAt = new DateTime(2026, 10, 10) });
         await context.SaveChangesAsync();
 
-        var mine = await new AccessoryService(context, new TestCurrentUserService()).GetLatestWeightsAsync();
+        var mine = await new AccessoryService(context, new TestCurrentUserService()).GetHeaviestWeightsAsync();
 
         var option = Assert.Single(mine);
         Assert.Equal(facePull.Id, option.AccessoryId);
@@ -236,17 +236,6 @@ public sealed class AccessoryTests
     public void ExerciseNameMatcherRejectsDifferentMovements(string plan, string accessory) =>
         Assert.True(ExerciseNameMatcher.Score(plan, accessory) < ExerciseNameMatcher.AutoMatchThreshold,
             $"{plan} vs {accessory} scored {ExerciseNameMatcher.Score(plan, accessory)}");
-
-    [Fact]
-    public void AccessoryWeightConvertsToPplRepRange()
-    {
-        var inRange = new AccessoryWeightOption(1, "Cable Fly", 30, 12, DateTime.UtcNow);
-        Assert.Equal(30, inRange.WeightForRepRange(12, 15));
-
-        // 100 × 5 ≈ 116.7 e1RM → 15 reps ≈ 77.8 → 77.5
-        var heavy = new AccessoryWeightOption(2, "Dumbbell Row", 100, 5, DateTime.UtcNow);
-        Assert.Equal(77.5, heavy.WeightForRepRange(10, 15));
-    }
 
     private sealed class TestCurrentUserService(string userId = "test-user") : ICurrentUserService
     {
@@ -319,18 +308,18 @@ public sealed class AccessoryTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.ResolveAccessoryIdAsync($"d:{otherDefinition.Id}"));
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.ResolveAccessoryIdAsync($"a:{theirs.Id}"));
 
-        // An older, separately named accessory linked to the same exercise shares its last-used weight.
+        // An older, separately named accessory linked to the same exercise shares its heaviest weight.
         var legacy = new Accessory { UserId = "test-user", Name = "Seated Cable Row" };
         var cycle = new Cycle { UserId = "test-user", Name = "Cycle" };
         var workout = new Workout { Week = new Week { Cycle = cycle, WeekNumber = WeekNumber.Week1 }, MainLiftType = LiftType.Deadlift };
-        workout.WorkoutAccessories.Add(new WorkoutAccessory { Accessory = legacy, Weight = 140, Reps = 10, Sets = 3 });
+        workout.WorkoutAccessories.Add(new WorkoutAccessory { Accessory = legacy, IsCompleted = true, Weight = 140, Reps = 10, Sets = 3 });
         context.Workouts.Add(workout);
         await context.SaveChangesAsync();
         Assert.Null(await service.GetSuggestedUsageAsync(accessoryId));
 
         await service.LinkAccessoryAsync(legacy.Id, -10);
         Assert.Equal(140, (await service.GetSuggestedUsageAsync(accessoryId))!.Weight);
-        Assert.Single(await service.GetLatestWeightsAsync(), w => w.Name == "Cable Row");
+        Assert.Single(await service.GetHeaviestWeightsAsync(), w => w.Name == "Cable Row");
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.LinkAccessoryAsync(theirs.Id, -13));
     }
 }

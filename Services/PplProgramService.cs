@@ -130,7 +130,7 @@ public class PplProgramService(
             throw new InvalidOperationException("The selected exercise details have changed. Reload the workout configuration and try again.");
 
         var profile = await estimatedStrength.GetProfileAsync(userId);
-        var weightHistory = await PplWeightHistory.LoadAsync(db, userId);
+        var weightHistory = await WorkingWeightHistory.LoadAsync(db, userId);
 
         var sessions = await db.PplSessions
             .Include(s => s.Week)
@@ -176,12 +176,13 @@ public class PplProgramService(
                     ? selectedDefinitions[definitionId]
                     : null;
                 var keepProgress = source is not null
+                    && source.IsBodyweight == exercise.IsBodyweight
                     && source.MuscleGroup == exercise.MuscleGroup
                     && source.ExerciseDefinitionId == exercise.ExerciseDefinitionId
                     && string.Equals(source.ExerciseName, exercise.ExerciseName.Trim(), StringComparison.OrdinalIgnoreCase);
                 var derivedWeight = keepProgress || exercise.IsBodyweight
                     ? null
-                    : weightHistory.FindLatest(exercise.ExerciseName)?.Weight
+                    : weightHistory.FindHeaviest(exercise.ExerciseName)?.Weight
                         ?? EstimateStartingWeight(profile, exercise.ExerciseName.Trim(), exercise.RepsMax);
                 template.ExerciseSlots.Add(new PplExerciseSlot
                 {
@@ -232,7 +233,7 @@ public class PplProgramService(
         if (program.IsUpperLower)
             await PplUpperLowerExerciseCarryover.AddLoggedExercisesAsync(db, userId, templates);
         var profile = await estimatedStrength.GetProfileAsync(userId);
-        var weightHistory = await PplWeightHistory.LoadAsync(db, userId);
+        var weightHistory = await WorkingWeightHistory.LoadAsync(db, userId);
         var startingWeights = new List<(PplExerciseSlot Slot, PplWeightSuggestion Weight)>();
         foreach (var slot in templates.SelectMany(template => template.ExerciseSlots))
         {
@@ -240,7 +241,7 @@ public class PplProgramService(
                 slot.ExerciseDefinitionId = definition.Id;
             if (slot.IsBodyweight) continue;
 
-            var history = weightHistory.FindLatest(slot.ExerciseName);
+            var history = weightHistory.FindHeaviest(slot.ExerciseName);
             if (history is not null)
                 startingWeights.Add((slot, history));
             var startingWeight = history?.Weight ?? EstimateStartingWeight(profile, slot.ExerciseName, slot.RepsMax);
@@ -272,10 +273,14 @@ public class PplProgramService(
             .Where(s => s.DayTemplate.PplProgramId == programId && s.DayTemplate.Program.UserId == userId)
             .ToListAsync();
 
+        var history = await WorkingWeightHistory.LoadAsync(db, userId);
         foreach (var slot in slots)
         {
+            if (slot.IsBodyweight) continue;
             if (!weights.TryGetValue(slot.Id, out var weight)) continue;
             var normalized = weight is double value && PplSessionService.IsValidWeight(value) ? weight : null;
+            if (history.FindHeaviest(slot.ExerciseName) is { } best)
+                normalized = Math.Max(best.Weight, normalized ?? 0);
             slot.StartingWeight = normalized;
             slot.CurrentWeight = normalized;
         }
@@ -475,12 +480,11 @@ public class PplProgramService(
             .OrderBy(d => d.OrderInWeek)
             .ToListAsync();
         var weightedSlots = templates.SelectMany(d => d.ExerciseSlots).Where(s => !s.IsBodyweight).ToList();
-        var previousWeights = await PplSessionService.FindPreviousWorkingWeightsAsync(db, userId, programId,
-            beforeSessionId: null, DateTime.UtcNow.Date, weightedSlots.Select(s => s.ExerciseName));
+        var history = await WorkingWeightHistory.LoadAsync(db, userId);
         foreach (var slot in weightedSlots)
         {
-            if (previousWeights.TryGetValue(slot.ExerciseName, out var previous))
-                slot.CurrentWeight = previous.Weight;
+            if (history.FindHeaviest(slot.ExerciseName) is { } best)
+                slot.CurrentWeight = StartingLoad(slot, best.Weight);
         }
 
         PplScheduledWeek Schedule(int weekNumber)
@@ -574,6 +578,15 @@ public class PplProgramService(
             completedThisWeek.GroupBy(s => s.OrderInWeek).ToDictionary(g => g.Key, g => g.First().Id));
     }
 
+    // Respect a higher starting weight the user chose at setup until they log this slot.
+    private static double? StartingLoad(PplExerciseSlot slot, double? historicalWeight)
+    {
+        if (slot.IsBodyweight) return null;
+        if (historicalWeight is null) return slot.CurrentWeight;
+        return slot.CurrentWeight == slot.StartingWeight && slot.StartingWeight > historicalWeight
+            ? slot.StartingWeight : historicalWeight;
+    }
+
     private async Task<PplSession> CreateSessionAsync(int programId, string userId, PplDayTemplate nextTemplate, int weekNumber)
     {
         var sessionDate = DateTime.UtcNow.Date;
@@ -616,9 +629,7 @@ public class PplProgramService(
         foreach (var slot in slots)
         {
             var previous = slot.IsBodyweight ? null : previousWeights.GetValueOrDefault(slot.ExerciseName);
-            var suggestedWeight = previous?.ProgressionSet is not null
-                ? Math.Min(previous.Weight + PplSessionService.ProgressionStep, PplSessionService.MaxWeight)
-                : previous?.Weight ?? slot.CurrentWeight;
+            var suggestedWeight = StartingLoad(slot, previous?.SuggestedWeight);
             session.Exercises.Add(PplSessionService.CreatePlannedExercise(slot, order++, suggestedWeight,
                 slot.BarId ?? previousBars.GetValueOrDefault(slot.ExerciseName)));
         }
