@@ -158,26 +158,26 @@ public sealed class DashboardAnalyticsService(
             })
             .ToList();
 
-        var currentProgram = BuildCurrentProgram(currentCycle, pplSessions, additional, today);
         var manualMaxes = await db.ManualOneRepMaxes.AsNoTracking()
             .Where(x => x.UserId == userId && x.Weight > 0)
             .Select(x => new ManualMaxRow(x.ExerciseName.Trim(), x.AchievedOn, x.Weight))
             .ToListAsync();
-        var thisWeek = BuildWeek(workouts, pplSessions, additional, weekStart);
+        var recentWeeks = Enumerable.Range(-5, 6)
+            .Select(offset => BuildWeek(workouts, pplSessions, additional, weekStart.AddDays(offset * 7)))
+            .ToList();
         var personalRecords = BuildPersonalRecords(workouts, pplSessions, additional, manualMaxes);
-        if (!includeDetails)
-            return new DashboardAnalytics { ThisWeek = thisWeek, PersonalRecords = personalRecords };
-
-        var allSessions = workouts.Select(w => w.Date).Concat(pplSessions.Select(s => s.Date)).Concat(additional.Select(s => s.Date));
         var yearWorkouts = workouts.Where(w => InYear(w.Date, yearStart)).ToList();
         var yearPpl = pplSessions.Where(s => InYear(s.Date, yearStart)).ToList();
         var yearAdditional = additional.Where(s => InYear(s.Date, yearStart)).ToList();
+        var yearToDate = BuildYear(yearStart.Year, yearWorkouts, yearPpl, yearAdditional);
+        if (!includeDetails)
+            return new DashboardAnalytics { RecentWeeks = recentWeeks, YearToDate = yearToDate, PersonalRecords = personalRecords };
 
         return new DashboardAnalytics
         {
-            Program = currentProgram,
-            ThisWeek = thisWeek,
-            YearToDate = BuildYear(yearStart.Year, yearWorkouts, yearPpl, yearAdditional),
+            Program = BuildCurrentProgram(currentCycle, pplSessions, additional, today),
+            RecentWeeks = recentWeeks,
+            YearToDate = yearToDate,
             MonthlyTraining = BuildMonthly(yearStart.Year, yearWorkouts, yearPpl, yearAdditional),
             StrengthProgress = BuildStrengthProgress(workouts, pplSessions, manualMaxes, today, currentCycle?.Id,
                 await ExerciseMovementKeys.LoadAsync(db, userId)),
@@ -226,17 +226,20 @@ public sealed class DashboardAnalyticsService(
         return new CurrentProgramAnalytics { ProgramType = "PPL", PlannedSessions = completedPpl, CompletedSessions = completedPpl, CurrentWeek = completedPpl == 0 ? null : $"{completedPpl} sessions logged", AdditionalSessions = additional.Count };
     }
 
-    private WeeklyAnalytics BuildWeek(List<WorkoutRow> workouts, List<PplSessionRow> ppl, List<AdditionalRow> additional, DateTime start)
+    private static WeeklyAnalytics BuildWeek(List<WorkoutRow> workouts, List<PplSessionRow> ppl, List<AdditionalRow> additional, DateTime start)
     {
-        var w = workouts.Where(x => x.Date >= start).ToList();
-        var p = ppl.Where(x => x.Date >= start).ToList();
-        var a = additional.Where(x => x.Date >= start).ToList();
+        var end = start.AddDays(7);
+        bool InWeek(DateTime date) => date >= start && date < end;
+        var w = workouts.Where(x => InWeek(x.Date)).ToList();
+        var p = ppl.Where(x => InWeek(x.Date)).ToList();
+        var a = additional.Where(x => InWeek(x.Date)).ToList();
         var sets = w.SelectMany(x => x.Sets).Concat(p.SelectMany(x => x.Exercises).SelectMany(x => x.Sets)).Concat(a.SelectMany(x => x.StrengthSets)).ToList();
         return new WeeklyAnalytics
         {
+            WeekStart = start,
             ProgrammedWorkouts = w.Count,
             PplSessions = p.Count,
-            AdditionalSessions = a.Count,
+            AdditionalStrengthSessions = a.Count(x => x.Type == SessionType.CustomStrength),
             CardioSessions = a.Count(x => x.Type == SessionType.Cardio),
             CompletedSets = sets.Count,
             TotalReps = sets.Sum(x => x.Reps),
@@ -437,7 +440,7 @@ public sealed class DashboardAnalyticsService(
 
     private static double? AtOrBefore(List<Observation> items, DateTime date) => items.Where(x => x.Date.Date <= date.Date).Select(x => (double?)x.Value).LastOrDefault();
     private static bool InYear(DateTime date, DateTime start) => date >= start && date < start.AddYears(1);
-    private static DateTime StartOfWeek(DateTime date) => date.AddDays(-(int)date.DayOfWeek + (int)DayOfWeek.Monday).Date;
+    private static DateTime StartOfWeek(DateTime date) => date.Date.AddDays(-(((int)date.DayOfWeek + 6) % 7));
 
     private sealed class CurrentCycleRow { public int Id { get; init; } public string Name { get; init; } = ""; public string? CurrentWeek { get; init; } public int Planned { get; init; } public int Completed { get; init; } public int Additional { get; init; } }
     private sealed class WorkoutRow { public DateTime Date { get; init; } public int CycleId { get; init; } public int CycleNumber { get; init; } public LiftType LiftType { get; init; } public WeekNumber WeekNumber { get; init; } public List<ActualSetRow> Sets { get; init; } = []; }

@@ -59,6 +59,60 @@ public sealed class DashboardAnalyticsTests
     }
 
     [Fact]
+    public async Task TodayShowsSixMondayBasedWeeksAndSeparatesStrengthFromCardio()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var context = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options);
+        await context.Database.EnsureCreatedAsync();
+
+        var today = DateTime.UtcNow.Date;
+        var monday = today;
+        while (monday.DayOfWeek != DayOfWeek.Monday) monday = monday.AddDays(-1);
+        var cycle = new Cycle { UserId = "test-user", Name = "Cycle 1" };
+        var bench = new Lift { UserId = "test-user", LiftType = LiftType.BenchPress, Name = "Bench Press" };
+        context.Workouts.Add(new Workout
+        {
+            Week = new Week { Cycle = cycle, WeekNumber = WeekNumber.Week1 },
+            MainLiftType = LiftType.BenchPress, Status = WorkoutStatus.Completed, OccurredOn = monday.AddMinutes(-1),
+            Sets = [Completed(bench, SetType.Main, 1, 150, 5)]
+        });
+        var program = new PplProgram { UserId = "test-user", Name = "PPL" };
+        var skipped = PplBenchSession(program, today, 400, 10);
+        skipped.IsSkipped = true;
+        context.PplSessions.AddRange(PplBenchSession(program, today, 200, 3), skipped,
+            PplBenchSession(new PplProgram { UserId = "other-user", Name = "Other" }, today, 500, 5));
+        context.AdditionalSessions.AddRange(
+            new AdditionalSession { Cycle = cycle, OccurredOn = today, SessionType = SessionType.Cardio,
+                CardioEntries = [new CardioEntry
+                {
+                    Accessory = new Accessory { UserId = "test-user", Name = "Bike", Category = AccessoryCategory.Cardio },
+                    Unit = CardioUnit.Minutes, Quantity = 30
+                }] },
+            new AdditionalSession { Cycle = cycle, OccurredOn = today, SessionType = SessionType.CustomStrength,
+                StrengthExercises = [new AdditionalStrengthExercise { ExerciseName = "Curl",
+                    Sets = [new AdditionalStrengthSet { Weight = 25, Reps = 8 }] }] });
+        await context.SaveChangesAsync();
+
+        var service = new DashboardAnalyticsService(context, new TestCurrentUserService(), new WeightCalculator());
+        var summary = await service.GetDashboardAsync(includeDetails: false);
+
+        Assert.Equal(6, summary.RecentWeeks.Count);
+        Assert.Equal(monday.AddDays(-35), summary.RecentWeeks[0].WeekStart);
+        Assert.Equal(0, summary.RecentWeeks[0].StrengthVolume);
+        Assert.Equal(750, summary.RecentWeeks[^2].StrengthVolume);
+        Assert.Equal(monday, summary.ThisWeek.WeekStart);
+        Assert.Equal(2, summary.ThisWeek.StrengthSessions);
+        Assert.Equal(1, summary.ThisWeek.CardioSessions);
+        Assert.Equal(2, summary.ThisWeek.CompletedSets);
+        Assert.Equal(11, summary.ThisWeek.TotalReps);
+        Assert.Equal(800, summary.ThisWeek.StrengthVolume);
+        Assert.Equal(monday.AddMinutes(-1).Year == today.Year ? 4 : 3, summary.YearToDate.TotalSessions);
+        Assert.Equal(30, summary.YearToDate.CardioMinutes);
+        Assert.Empty(summary.CompoundProgress);
+    }
+
+    [Fact]
     public async Task StrengthProgressUsesMainWorkOfTheOwningLiftAndIgnoresDeloadAndAssistance()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");

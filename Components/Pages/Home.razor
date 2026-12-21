@@ -226,33 +226,9 @@ else
     </details>
 }
 
-@if (!loading)
+@if (!loading && analytics is not null)
 {
-    <section class="today-panel today-progress" aria-labelledby="weekly-progress-title">
-        <div class="today-section-heading">
-            <h2 id="weekly-progress-title">Weekly activity</h2>
-            <a href="/progress">View progress</a>
-        </div>
-        @if (analytics is { } summary)
-        {
-            <dl class="today-metrics">
-                <div><dt>Strength sessions</dt><dd>@(summary.ThisWeek.ProgrammedWorkouts + summary.ThisWeek.PplSessions + summary.ThisWeek.AdditionalSessions)</dd></div>
-                <div><dt>Sets logged</dt><dd>@summary.ThisWeek.CompletedSets</dd></div>
-                <div><dt>Cardio sessions</dt><dd>@summary.ThisWeek.CardioSessions</dd></div>
-            </dl>
-            @if (summary.PersonalRecords.OrderByDescending(record => record.Date).FirstOrDefault() is { } latest)
-            {
-                <a class="today-record" href="@($"/exercises/{ExerciseHistoryService.BuildKey(latest.ExerciseName)}")">
-                    <span><strong>@latest.ExerciseName</strong><br /><span class="today-meta">Latest PR · @latest.RecordType</span></span>
-                    <strong>@latest.Value.ToString("N0") @(latest.RecordType == "Rep PR" ? "reps" : "lb")</strong>
-                </a>
-            }
-        }
-        else
-        {
-            <p class="today-meta" role="status">Loading activity…</p>
-        }
-    </section>
+    <TodayDashboard Summary="analytics" />
 }
 
 @code {

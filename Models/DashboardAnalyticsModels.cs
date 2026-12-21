@@ -3,7 +3,8 @@ namespace FiveThreeOneTracker.Models;
 public sealed class DashboardAnalytics
 {
     public CurrentProgramAnalytics Program { get; init; } = new();
-    public WeeklyAnalytics ThisWeek { get; init; } = new();
+    public IReadOnlyList<WeeklyAnalytics> RecentWeeks { get; init; } = [];
+    public WeeklyAnalytics ThisWeek => RecentWeeks.LastOrDefault() ?? new();
     public YearlyAnalytics YearToDate { get; init; } = new();
     public IReadOnlyList<MonthlyTrainingPoint> MonthlyTraining { get; init; } = [];
     public IReadOnlyList<StrengthAnalytics> StrengthProgress { get; init; } = [];
@@ -47,9 +48,11 @@ public sealed class CurrentProgramAnalytics
 
 public sealed class WeeklyAnalytics
 {
+    public DateTime WeekStart { get; init; }
     public int ProgrammedWorkouts { get; init; }
     public int PplSessions { get; init; }
-    public int AdditionalSessions { get; init; }
+    public int AdditionalStrengthSessions { get; init; }
+    public int StrengthSessions => ProgrammedWorkouts + PplSessions + AdditionalStrengthSessions;
     public int CardioSessions { get; init; }
     public int CompletedSets { get; init; }
     public int TotalReps { get; init; }

@@ -54,7 +54,7 @@ The `+` marks the final set as AMRAP (as many reps as possible). The optional 5s
 
 ### 5/3/1 training
 
-- **Today** opens with one **Start workout** or **Resume workout** action. Open **This week** to pick a different session, see both active programs, or manage a program. Weekly activity and the latest PR link to **Progress** for the detailed analytics.
+- **Today** opens with one **Start workout** or **Resume workout** action. Open **This week** to pick a different session, see both active programs, or manage a program. Below the workout, select a bar in **Weekly activity** to see lifting volume, strength and cardio sessions, sets, and reps for any of the last six weeks. Check year-to-date totals, open a recent PR for its exercise history, or choose **View progress** for detailed analytics.
 - The mobile tabs are **Today**, **Train**, **History**, **Exercises**, and **More**. **Train** (`/workout`) opens the next workout when one program is active and lets you choose when both 5/3/1 and a PPL split are active. **More** includes Progress, Body, Protocol, Settings, Blog, and Reviews.
 - Both training flows open on the next set with labeled weight and reps fields, one **Log set** action, and plate guidance for the entered load. **View full workout** shows all exercises and lets you edit logged sets. Date, notes, equipment (where applicable), skip, and exports are available under **Workout options**. The rest countdown stays above the mobile navigation.
 - Cycle creation and history across weeks and primary lifts

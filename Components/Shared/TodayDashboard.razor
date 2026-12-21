@@ -1,0 +1,69 @@
+@{
+    var week = selectedWeek ?? Summary.ThisWeek;
+    var peak = Summary.RecentWeeks.Max(w => (double?)w.StrengthVolume) ?? 0;
+    var year = Summary.YearToDate;
+}
+
+<div class="today-dashboard">
+    <section class="weekly" aria-labelledby="weekly-title">
+        <header>
+            <h2 id="weekly-title">Weekly activity</h2>
+            <a href="/progress">View progress</a>
+        </header>
+        <div class="volume">
+            <strong>@week.StrengthVolume.ToString("N0")</strong> lb lifted
+            <span>@week.WeekStart.ToString("MMM d") – @week.WeekStart.AddDays(6).ToString("MMM d")</span>
+        </div>
+        <div class="weeks" role="group" aria-label="Select a week to see its training totals">
+            @foreach (var point in Summary.RecentWeeks)
+            {
+                var percent = peak > 0 ? (int)Math.Round(100 * point.StrengthVolume / peak) : 0;
+                var label = $"Week of {point.WeekStart:MMM d}, {point.StrengthVolume:N0} lb lifted";
+                <button type="button" aria-pressed="@(point == week ? "true" : "false")"
+                        aria-label="@label" title="@label" @onclick="() => selectedWeek = point">
+                    <span class="track"><span style="height: @(percent)%"></span></span>
+                    @(point == Summary.ThisWeek ? "Now" : point.WeekStart.ToString("M/d"))
+                </button>
+            }
+        </div>
+        <dl class="metrics" aria-live="polite" aria-atomic="true">
+            <div><dt>Strength</dt><dd>@week.StrengthSessions</dd></div>
+            <div><dt>Cardio</dt><dd>@week.CardioSessions</dd></div>
+            <div><dt>Sets</dt><dd>@week.CompletedSets.ToString("N0")</dd></div>
+            <div><dt>Reps</dt><dd>@week.TotalReps.ToString("N0")</dd></div>
+        </dl>
+    </section>
+
+    <section aria-labelledby="records-title">
+        <h2 id="records-title">Latest PRs</h2>
+        @if (Summary.PersonalRecords.Count == 0)
+        {
+            <p>Log a lift or <a href="/past-maxes">add a past max</a> to see your records here.</p>
+        }
+        @foreach (var record in Summary.PersonalRecords.OrderByDescending(r => r.Date)
+            .DistinctBy(r => r.ExerciseName, StringComparer.OrdinalIgnoreCase).Take(3))
+        {
+            <a class="record" href="@($"/exercises/{ExerciseHistoryService.BuildKey(record.ExerciseName)}")">
+                <span>
+                    <strong>@record.ExerciseName</strong>
+                    <small>@record.RecordType · @record.Date.ToString("MMM d, yyyy")</small>
+                </span>
+                <strong>@record.Value.ToString("N0") @(record.RecordType == "Rep PR" ? "reps" : "lb")</strong>
+            </a>
+        }
+    </section>
+
+    <section aria-labelledby="year-title">
+        <h2 id="year-title">Year to date</h2>
+        <dl class="metrics">
+            <div><dt>Sessions</dt><dd>@year.TotalSessions.ToString("N0")</dd></div>
+            <div><dt>Sets</dt><dd>@year.CompletedSets.ToString("N0")</dd></div>
+            <div><dt>Cardio min</dt><dd>@year.CardioMinutes.ToString("N0")</dd></div>
+        </dl>
+    </section>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public DashboardAnalytics Summary { get; set; } = default!;
+    private WeeklyAnalytics? selectedWeek;
+}
