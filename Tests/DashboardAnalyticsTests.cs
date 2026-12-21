@@ -113,6 +113,60 @@ public sealed class DashboardAnalyticsTests
         Assert.True(entry.Current >= bench.TrainingMax);
     }
 
+    [Fact]
+    public async Task StrengthProgressMergesLiftHistoryAcrossSlotsAndProgramsButSeparatesSwaps()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var context = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options);
+        await context.Database.EnsureCreatedAsync();
+
+        var today = DateTime.UtcNow.Date;
+        context.Users.Add(new ApplicationUser { Id = "test-user", UserName = "test-user" });
+        context.ManualOneRepMaxes.Add(new ManualOneRepMax
+        {
+            UserId = "test-user", ExerciseName = "Bench Press", AchievedOn = today.AddYears(-2), Weight = 155
+        });
+        var bench = new Lift { UserId = "test-user", LiftType = LiftType.BenchPress, Name = "Bench Press" };
+        context.Workouts.Add(new Workout
+        {
+            Week = new Week { Cycle = new Cycle { UserId = "test-user", Name = "Cycle 1" }, WeekNumber = WeekNumber.Week1 },
+            MainLiftType = LiftType.BenchPress, Status = WorkoutStatus.Completed, OccurredOn = today.AddMonths(-7),
+            Sets = [Completed(bench, SetType.Main, 1, 175, 1)]
+        });
+
+        var program = new PplProgram { UserId = "test-user", Name = "PPL" };
+        var first = PplBenchSession(program, today.AddMonths(-4), 215, 1);
+        var second = PplBenchSession(program, today.AddDays(-3).AddHours(2), 185, 1);
+        second.Exercises.Single().ExerciseName = "Barbell Bench Press";
+        var added = PplBenchSession(program, today.AddDays(-3), 195, 1);
+        added.Exercises.Single().ExerciseSlot = null;
+        added.Exercises.Single().ExerciseName = " BB bench-press ";
+        var swap = PplBenchSession(program, today, 70, 1);
+        swap.DayTemplate = first.DayTemplate;
+        swap.Exercises.Single().ExerciseSlot = first.Exercises.Single().ExerciseSlot;
+        swap.Exercises.Single().ExerciseName = "DB Bench Press";
+        var dumbbell = PplBenchSession(program, today.AddDays(-1), 65, 1);
+        dumbbell.Exercises.Single().ExerciseName = "Dumbbell Bench Press";
+        context.PplSessions.AddRange(first, second, added, swap, dumbbell);
+        await context.SaveChangesAsync();
+
+        var analytics = await new DashboardAnalyticsService(context, new TestCurrentUserService(), new WeightCalculator())
+            .GetDashboardAsync();
+
+        Assert.Equal(2, analytics.StrengthProgress.Count);
+        var barbellRow = analytics.StrengthProgress.Single(x => x.ExerciseName == "Barbell Bench Press");
+        Assert.Contains("BB bench-press", barbellRow.AlternateNames);
+        Assert.Equal(195, barbellRow.Current);
+        Assert.Equal(215, barbellRow.ThreeMonthsAgo);
+        Assert.Equal(175, barbellRow.SixMonthsAgo);
+        Assert.Equal(155, barbellRow.OneYearAgo);
+        Assert.Equal(4, barbellRow.History.Count);
+        var dumbbellRow = analytics.StrengthProgress.Single(x => x.ExerciseName == "DB Bench Press");
+        Assert.Equal(70, dumbbellRow.Current);
+        Assert.Equal(2, dumbbellRow.History.Count);
+    }
+
     [Theory]
     [InlineData("Barbell Back Squat", LiftType.Squat)]
     [InlineData("Squats", LiftType.Squat)]

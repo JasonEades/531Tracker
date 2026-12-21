@@ -16,23 +16,19 @@ internal sealed class WorkingWeightHistory
     }
 
     private readonly List<LoggedSet> best;
-    private readonly Dictionary<string, string> aliases = new(StringComparer.Ordinal);
+    private readonly ExerciseMovementKeys movements;
     private readonly Dictionary<string, LoggedSet> byExercise = new(StringComparer.Ordinal);
 
-    private WorkingWeightHistory(IEnumerable<LoggedSet> sets, IEnumerable<(string Name, string Equipment)> definitions)
+    private WorkingWeightHistory(IEnumerable<LoggedSet> sets, ExerciseMovementKeys movements)
     {
-        // Only merge an equipment prefix when the catalog confirms it belongs to the movement.
-        // For example, "Cable Tricep Pushdown" and "Tricep Pushdown" share the same cable load.
-        foreach (var (name, equipment) in definitions)
-            aliases.TryAdd(MovementKey($"{equipment} {name}"), MovementKey(name));
-
+        this.movements = movements;
         best = sets.Where(s => PplSessionService.IsValidWeight(s.Weight))
             .GroupBy(s => (s.Name, s.Source, s.SessionId, s.Date, s.Weight))
             .Select(g => g.MaxBy(s => s.Reps)! with { Sets = g.Sum(s => s.Sets) })
             .OrderByDescending(s => s.Weight).ThenByDescending(s => s.Date).ThenByDescending(s => s.SessionId)
             .DistinctBy(s => s.Name, StringComparer.OrdinalIgnoreCase).ToList();
         foreach (var set in best)
-            byExercise.TryAdd(Key(set.Name), set);
+            byExercise.TryAdd(movements.For(set.Name), set);
     }
 
     public static Task<WorkingWeightHistory> LoadAsync(AppDbContext db, string userId, PplSession session) =>
@@ -52,8 +48,9 @@ internal sealed class WorkingWeightHistory
                 && s.SessionExercise.Session.OccurredOn < end
                 && (beforeSessionId == null || s.SessionExercise.Session.OccurredOn < day || s.SessionExercise.PplSessionId < beforeSessionId))
             .Select(s => new LoggedSet(s.SessionExercise.ExerciseName, s.ActualWeight!.Value, s.ActualReps,
-                s.SessionExercise.Session.OccurredOn, s.SessionExercise.Session.Program.Split == TrainingSplit.FullBody
-                    ? PplProgram.FullBodyName : "PPL", s.SessionExercise.PplSessionId))
+                s.SessionExercise.Session.OccurredOn, PplProgram.GetSplitAbbreviation(
+                    s.SessionExercise.Session.Program.Split, s.SessionExercise.Session.Program.DaysPerWeek),
+                s.SessionExercise.PplSessionId))
             .ToListAsync();
 
         sets.AddRange(await db.WorkoutSets.AsNoTracking()
@@ -73,13 +70,7 @@ internal sealed class WorkingWeightHistory
         var accessories = await LoadAccessoriesAsync(db, userId, end);
         sets.AddRange(accessories.Select(a => new LoggedSet(a.Name, a.Weight, a.Reps, a.LastUsed, "Accessory", a.AccessoryId)
             { Sets = a.Sets, Notes = a.Notes }));
-        var definitions = await db.ExerciseDefinitions.AsNoTracking()
-            .Where(d => (d.UserId == null || d.UserId == userId)
-                && (d.Equipment == "Cable" || d.Equipment == "Barbell" || d.Equipment == "Dumbbell" || d.Equipment == "Machine"))
-            .OrderByDescending(d => d.UserId != null)
-            .Select(d => new { d.Name, d.Equipment })
-            .ToListAsync();
-        return new WorkingWeightHistory(sets, definitions.Select(d => (d.Name, d.Equipment)));
+        return new WorkingWeightHistory(sets, await ExerciseMovementKeys.LoadAsync(db, userId));
     }
 
     internal static async Task<List<AccessoryWeightOption>> LoadAccessoriesAsync(
@@ -114,23 +105,7 @@ internal sealed class WorkingWeightHistory
             .ToList();
     }
 
-    private static string MovementKey(string name)
-    {
-        // Equal token sets are the exact matches recognized by ExerciseNameMatcher.Score.
-        var tokens = ExerciseNameMatcher.Tokenize(name);
-        if (EstimatedStrengthProfile.MainLiftNameType(string.Join(" ", tokens)) is { } lift)
-            return $"lift:{lift}";
-        return tokens.Count == 0 ? ExerciseHistoryService.BuildKey(name)
-            : string.Join(" ", tokens.Distinct().Order(StringComparer.Ordinal));
-    }
-
-    private string Key(string name)
-    {
-        var key = MovementKey(name);
-        return aliases.GetValueOrDefault(key, key);
-    }
-
-    private LoggedSet? Find(string name) => byExercise.GetValueOrDefault(Key(name));
+    private LoggedSet? Find(string name) => byExercise.GetValueOrDefault(movements.For(name));
 
     public PplWeightSuggestion? FindHeaviest(string name)
     {

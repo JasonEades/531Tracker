@@ -85,6 +85,7 @@ public sealed class StrengthAnalytics
 {
     public string ExerciseKey { get; init; } = string.Empty;
     public string ExerciseName { get; init; } = string.Empty;
+    public IReadOnlyList<string> AlternateNames { get; init; } = [];
     public string MetricName { get; init; } = "Estimated 1RM";
     public double? Current { get; init; }
     public double? PreviousCycle { get; init; }

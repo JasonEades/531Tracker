@@ -25,7 +25,9 @@ public class PplProgram
     public TrainingSplit Split { get; set; } = TrainingSplit.Ppl;
 
     public bool IsUpperLower => Split == TrainingSplit.Ppl && DaysPerWeek == UpperLowerDaysPerWeek;
-    public string SplitAbbreviation => Split == TrainingSplit.FullBody ? FullBodyName : IsUpperLower ? "PPL UL" : "PPL";
+    public string SplitAbbreviation => GetSplitAbbreviation(Split, DaysPerWeek);
+    public static string GetSplitAbbreviation(TrainingSplit split, int daysPerWeek) =>
+        split == TrainingSplit.FullBody ? FullBodyName : daysPerWeek == UpperLowerDaysPerWeek ? "PPL UL" : "PPL";
     public string SplitName => Split == TrainingSplit.FullBody ? FullBodyName : IsUpperLower ? "Push/Pull/Legs/Upper/Lower" : "Push/Pull/Legs";
 
     public bool IsActive { get; set; }

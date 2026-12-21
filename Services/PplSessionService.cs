@@ -28,15 +28,12 @@ public interface IPplSessionService
     /// <summary>Sets equipment for plate loading (null = automatic) and remembers the choice for the plan exercise.</summary>
     Task SetExerciseBarAsync(int sessionExerciseId, int? barId);
     Task<List<PplSession>> GetSessionHistoryAsync(int programId, int take = 30);
-    /// <summary>
-    /// For each exercise in the session (keyed by session-exercise id), the completed sets (keyed by set number)
-    /// from the most recent earlier PPL session of the user that included an exercise with the same name.
-    /// </summary>
+    /// <summary>Previous reps and same-load comparisons, preferring earlier weeks in this program.</summary>
+    Task<PplSetHistory> GetSetHistoryAsync(int sessionId);
     Task<Dictionary<int, Dictionary<int, PplPreviousSet>>> GetPreviousSetsAsync(int sessionId);
     Task<Dictionary<int, PplPreviousSet>> GetPreviousProgressionSetsAsync(int sessionId);
     /// <summary>
-    /// For each exercise in the session (keyed by session-exercise id), the most recent earlier completed PPL set
-    /// for every distinct (set number, weight) pair, so a set can show the reps last achieved at the same weight.
+    /// For each exercise, the preferred prior set at each distinct (set number, weight) pair.
     /// </summary>
     Task<Dictionary<int, IReadOnlyList<PplPreviousSet>>> GetSameWeightPreviousSetsAsync(int sessionId);
 }
@@ -353,9 +350,6 @@ public class PplSessionService(AppDbContext db, ICurrentUserService userContext)
         return set;
     }
 
-    private sealed record SessionExerciseRef(int Id, string ExerciseName);
-    private sealed record CurrentSessionRef(int Id, DateTime OccurredOn, List<SessionExerciseRef> Exercises);
-    private sealed record EarlierSetRow(string Name, int SessionId, DateTime OccurredOn, int SetNumber, int Reps, double? ActualWeight);
     internal sealed record PreviousWorkingWeight(double Weight, PplPreviousSet? ProgressionSet)
     {
         public double SuggestedWeight => ProgressionSet is null ? Weight : Math.Min(Weight + ProgressionStep, MaxWeight);
@@ -413,106 +407,78 @@ public class PplSessionService(AppDbContext db, ICurrentUserService userContext)
         return result;
     }
 
-    /// <summary>Loads the owned session and every completed set of the same-named exercises from earlier PPL sessions.</summary>
-    private async Task<(string UserId, CurrentSessionRef? Current, List<EarlierSetRow> Rows)> LoadEarlierPplSetsAsync(int sessionId)
+    public async Task<Dictionary<int, IReadOnlyList<PplPreviousSet>>> GetSameWeightPreviousSetsAsync(int sessionId) =>
+        (await GetSetHistoryAsync(sessionId)).SameWeight;
+
+    public async Task<Dictionary<int, Dictionary<int, PplPreviousSet>>> GetPreviousSetsAsync(int sessionId) =>
+        (await GetSetHistoryAsync(sessionId)).Previous;
+
+    public async Task<PplSetHistory> GetSetHistoryAsync(int sessionId)
     {
+        var result = new PplSetHistory();
         var userId = await userContext.GetUserIdAsync();
-        var current = await db.PplSessions
+        var current = await db.PplSessions.AsNoTracking()
             .Where(s => s.Id == sessionId && s.Program.UserId == userId)
-            .Select(s => new CurrentSessionRef(
-                s.Id,
-                s.OccurredOn,
-                s.Exercises.Select(e => new SessionExerciseRef(e.Id, e.ExerciseName)).ToList()))
+            .Select(s => new
+            {
+                s.OccurredOn, s.PplProgramId, s.Program.Split, s.Program.DaysPerWeek,
+                Exercises = s.Exercises.Select(e => new { e.Id, e.ExerciseName }).ToList()
+            })
             .FirstOrDefaultAsync();
-        if (current is null || current.Exercises.Count == 0)
-            return (userId, null, []);
+        if (current is null || current.Exercises.Count == 0) return result;
 
-        var names = current.Exercises.Select(e => e.ExerciseName.ToLower()).Distinct().ToList();
-        var rows = await db.PplSessionSets
-            .Where(s => s.IsCompleted && s.ActualReps != null
-                && s.SessionExercise.Session.Program.UserId == userId
-                && s.SessionExercise.PplSessionId != current.Id
-                && (s.SessionExercise.Session.OccurredOn < current.OccurredOn
-                    || (s.SessionExercise.Session.OccurredOn == current.OccurredOn && s.SessionExercise.PplSessionId < current.Id))
-                && names.Contains(s.SessionExercise.ExerciseName.ToLower()))
-            .Select(s => new EarlierSetRow(
-                s.SessionExercise.ExerciseName,
-                s.SessionExercise.PplSessionId,
-                s.SessionExercise.Session.OccurredOn,
-                s.SetNumber,
-                s.ActualReps!.Value,
-                s.ActualWeight))
-            .ToListAsync();
-        return (userId, current, rows);
-    }
-
-    public async Task<Dictionary<int, IReadOnlyList<PplPreviousSet>>> GetSameWeightPreviousSetsAsync(int sessionId)
-    {
-        var (_, current, rows) = await LoadEarlierPplSetsAsync(sessionId);
-        if (current is null || rows.Count == 0)
-            return [];
-
-        var byName = rows
-            .GroupBy(r => r.Name.ToLowerInvariant())
-            .ToDictionary(
-                g => g.Key,
-                g => (IReadOnlyList<PplPreviousSet>)g
-                    .GroupBy(r => (r.SetNumber, r.ActualWeight))
-                    .Select(sg => sg.OrderByDescending(r => r.OccurredOn).ThenByDescending(r => r.SessionId).First())
-                    .Select(r => new PplPreviousSet(r.SetNumber, r.Reps, r.ActualWeight, r.OccurredOn))
-                    .OrderBy(p => p.SetNumber)
-                    .ThenByDescending(p => p.OccurredOn)
-                    .ToList());
-
-        return current.Exercises
-            .Where(e => byName.ContainsKey(e.ExerciseName.ToLowerInvariant()))
-            .ToDictionary(e => e.Id, e => byName[e.ExerciseName.ToLowerInvariant()]);
-    }
-
-    public async Task<Dictionary<int, Dictionary<int, PplPreviousSet>>> GetPreviousSetsAsync(int sessionId)
-    {
-        var (userId, current, rows) = await LoadEarlierPplSetsAsync(sessionId);
-        if (current is null)
-            return [];
-
-        var latestByName = rows
-            .GroupBy(r => r.Name.ToLowerInvariant())
-            .ToDictionary(
-                g => g.Key,
-                g =>
+        var movements = await ExerciseMovementKeys.LoadAsync(db, userId);
+        var keys = current.Exercises.Select(e => movements.For(e.ExerciseName)).ToHashSet();
+        var day = current.OccurredOn.Date;
+        var end = day.AddDays(1);
+        var earlier = db.PplSessionExercises.AsNoTracking()
+            .Where(e => e.Session.Program.UserId == userId && !e.Session.IsSkipped
+                && e.Session.OccurredOn < end && (e.Session.OccurredOn < day || e.PplSessionId < sessionId));
+        // Resolve the distinct historical spellings before pulling set data for these exercises.
+        var names = (await earlier.Select(e => e.ExerciseName).Distinct().ToListAsync())
+            .Where(name => keys.Contains(movements.For(name))).ToList();
+        var rows = await earlier.Where(e => names.Contains(e.ExerciseName))
+            .SelectMany(e => e.Sets.Where(s => s.IsCompleted && s.ActualReps != null),
+                (e, s) => new
                 {
-                    var latest = g.OrderByDescending(r => r.OccurredOn).ThenByDescending(r => r.SessionId).First();
-                    return g.Where(r => r.SessionId == latest.SessionId)
-                        .GroupBy(r => r.SetNumber)
-                        .ToDictionary(sg => sg.Key, sg =>
-                        {
-                            var r = sg.First();
-                            return new PplPreviousSet(r.SetNumber, r.Reps, r.ActualWeight, r.OccurredOn);
-                        });
-                });
+                    e.ExerciseName, e.PplSessionId, e.Session.PplProgramId, e.Session.OccurredOn,
+                    e.Session.Program.Split, e.Session.Program.DaysPerWeek,
+                    s.SetNumber, s.ActualWeight, Reps = s.ActualReps!.Value
+                })
+            .ToListAsync();
 
-        var result = current.Exercises
-            .Where(e => latestByName.ContainsKey(e.ExerciseName.ToLowerInvariant()))
-            .ToDictionary(e => e.Id, e => latestByName[e.ExerciseName.ToLowerInvariant()]);
+        // Prefer this program, then this split. A partial session only supersedes the sets it logged.
+        var byMovement = rows
+            .OrderByDescending(r => r.PplProgramId == current.PplProgramId)
+            .ThenByDescending(r => r.Split == current.Split && r.DaysPerWeek == current.DaysPerWeek)
+            .ThenByDescending(r => r.OccurredOn).ThenByDescending(r => r.PplSessionId)
+            .ToLookup(r => movements.For(r.ExerciseName), r => new PplPreviousSet(
+                r.SetNumber, r.Reps, r.ActualWeight, r.OccurredOn,
+                r.PplProgramId == current.PplProgramId ? null : PplProgram.GetSplitAbbreviation(r.Split, r.DaysPerWeek)));
 
-        // Never trained in PPL: fall back to the latest earlier session from any program (5/3/1 accessories,
-        // main lifts, additional work), matching close names too.
-        var missing = current.Exercises.Where(e => !result.ContainsKey(e.Id)).ToList();
+        foreach (var exercise in current.Exercises)
+        {
+            var sets = byMovement[movements.For(exercise.ExerciseName)];
+            if (!sets.Any()) continue;
+            result.Previous[exercise.Id] = sets.DistinctBy(s => s.SetNumber).ToDictionary(s => s.SetNumber);
+            result.SameWeight[exercise.Id] = sets.DistinctBy(s => (s.SetNumber, s.Weight)).ToList();
+        }
+
+        var missing = current.Exercises.Where(e => !result.Previous.ContainsKey(e.Id)).ToList();
         if (missing.Count == 0) return result;
 
-        var currentKey = $"ppl:s{current.Id}";
+        // Keep the existing fallback for exercises previously trained outside these programs.
         var observations = (await ExerciseObservations.LoadAsync(db, userId, new WeightCalculator()))
-            .Where(o => o.SessionKey != currentKey && o.Date <= current.OccurredOn)
+            .Where(o => o.Kind != ExerciseObservationKind.Ppl && o.Date <= current.OccurredOn)
             .ToList();
         foreach (var exercise in missing)
         {
             var latest = ExerciseObservations.Latest(observations, exercise.ExerciseName);
             if (latest is null) continue;
-            result[exercise.Id] = latest.Sets
+            result.Previous[exercise.Id] = latest.Sets
                 .Select((set, index) => new PplPreviousSet(index + 1, set.Reps, set.Weight, set.Date, latest.Source))
                 .ToDictionary(set => set.SetNumber);
         }
-
         return result;
     }
 

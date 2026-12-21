@@ -206,6 +206,15 @@ public sealed class PplUpperLowerTests
         Assert.Equal("Tricep Dips", pushdown.ExerciseSlot!.ExerciseName);
         Assert.True(pushdown.ExerciseSlot.IsBodyweight);
 
+        var history = await sessions.GetSetHistoryAsync(upper.Id);
+        var previous = history.Previous[pushdown.Id];
+        Assert.Equal(13, previous[1].Reps);
+        Assert.Equal(55, previous[1].Weight);
+        Assert.Equal(15, previous[3].Reps);
+        Assert.Equal(45, previous[3].Weight);
+        Assert.DoesNotContain(2, previous.Keys);
+        Assert.All(previous.Values, set => Assert.Null(set.Source));
+
         await sessions.UpdateSetAsync(pushdown.Sets.MinBy(s => s.SetNumber)!.Id, 60, 10, true, weightEdited: true);
         Assert.All(pushdown.Sets, set => Assert.Equal(60, set.ActualWeight));
         Assert.Null(pushdown.ExerciseSlot.CurrentWeight);

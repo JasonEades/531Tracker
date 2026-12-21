@@ -174,7 +174,7 @@ else
                         </div>
                         @if (swapWeightSources.TryGetValue(exercise.Id, out var history))
                         {
-                            <div class="set-last-label">From @history.Source: @DisplayWeight(history.Weight) lb@(history.LoggedReps is int reps ? $" × {reps}" : "")</div>
+                            <div class="set-last-label">Heaviest · @history.Source · @history.OccurredOn.ToString("MMM d") · @DisplayWeight(history.Weight) lb@(history.LoggedReps is int reps ? $" × {reps}" : "")</div>
                         }
                     </div>
                     @if (canSwap && swapExerciseId != exercise.Id)
@@ -391,15 +391,14 @@ else
     private int restSeconds = 90;
     private int restRemaining;
     private Timer? restTimer;
-    private Dictionary<int, Dictionary<int, PplPreviousSet>> previousSets = [];
-    private Dictionary<int, IReadOnlyList<PplPreviousSet>> sameWeightHistory = [];
+    private PplSetHistory setHistory = new();
 
     /// <summary>Most recent earlier result for this set number at the set's current weight (any weight for bodyweight).</summary>
     private PplPreviousSet? FindSameWeightPrevious(PplSessionExercise exercise, int setNumber, double? weight)
     {
-        if (!sameWeightHistory.TryGetValue(exercise.Id, out var history)) return null;
+        if (!setHistory.SameWeight.TryGetValue(exercise.Id, out var history)) return null;
         if (exercise.EffectiveIsBodyweight)
-            return history.Where(p => p.SetNumber == setNumber).MaxBy(p => p.OccurredOn);
+            return history.FirstOrDefault(p => p.SetNumber == setNumber);
         if (weight is not double w) return null;
         return history
             .Where(p => p.SetNumber == setNumber && p.Weight is double pw && Math.Abs(pw - w) < 0.01)
@@ -626,8 +625,7 @@ else
     private async Task LoadSession()
     {
         session = await SessionService.GetSessionWithDetailsAsync(SessionId);
-        previousSets = session is null ? [] : await SessionService.GetPreviousSetsAsync(SessionId);
-        sameWeightHistory = session is null ? [] : await SessionService.GetSameWeightPreviousSetsAsync(SessionId);
+        setHistory = session is null ? new() : await SessionService.GetSetHistoryAsync(SessionId);
         if (session is not null)
         {
             if (session.Status != WorkoutStatus.Completed)
@@ -735,11 +733,11 @@ else
         var readOnly = session!.Status == WorkoutStatus.Completed;
         var weight = bodyweight ? null : readOnly ? set.ActualWeight : set.ActualWeight ?? exercise.EffectiveSuggestedWeight;
         var label = set.IsExtraVolume ? $"Extra set {set.SetNumber}" : $"Set {set.SetNumber}";
-        var last = previousSets.GetValueOrDefault(exercise.Id)?.GetValueOrDefault(set.SetNumber);
+        var last = setHistory.Previous.GetValueOrDefault(exercise.Id)?.GetValueOrDefault(set.SetNumber);
         (string? Latest, string? SameLoad) History(double? editedWeight)
         {
             var sameWeight = FindSameWeightPrevious(exercise, set.SetNumber, editedWeight);
-            var sameIsLatest = sameWeight is not null && last is not null && last.Source is null && last.OccurredOn == sameWeight.OccurredOn;
+            var sameIsLatest = sameWeight == last;
             return (
                 last is null || sameIsLatest ? null : FormatPrevious(last, bodyweight, sameLoad: false),
                 sameWeight is null ? null : FormatPrevious(sameWeight, bodyweight, sameLoad: !sameIsLatest));
@@ -763,8 +761,7 @@ else
         var label = sameLoad ? "At this weight" : "Last time";
         var source = previous.Source is null ? "" : $" ({previous.Source})";
         var weight = bodyweight || previous.Weight is null ? "" : $" × {DisplayWeight(previous.Weight)} lb";
-        var date = sameLoad ? $" · {previous.OccurredOn:MMM d}" : "";
-        return $"{label}{source}: {previous.Reps} reps{weight}{date}";
+        return $"{label}{source} · {previous.OccurredOn:MMM d} · {previous.Reps} reps{weight}";
     }
 
     private async Task SaveSet(PplSessionExercise exercise, PplSessionSet set, WorkoutSetLogger.Entry entry)

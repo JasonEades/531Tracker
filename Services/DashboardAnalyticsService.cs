@@ -58,7 +58,6 @@ public sealed class DashboardAnalyticsService(
                         Weight = s.ActualWeight!.Value,
                         Reps = s.ActualReps!.Value,
                         LiftName = s.Lift.Name,
-                        LiftKey = s.LiftId.ToString(),
                         IsWarmup = s.SetType == SetType.Warmup,
                         IsMainWork = s.SetType == SetType.Main
                     })
@@ -84,7 +83,6 @@ public sealed class DashboardAnalyticsService(
             .Select(x => new
             {
                 SessionId = x.SessionExercise.PplSessionId,
-                SlotId = x.SessionExercise.PplExerciseSlotId,
                 Name = x.SessionExercise.ExerciseName,
                 Weight = x.ActualWeight!.Value,
                 Reps = x.ActualReps!.Value
@@ -96,13 +94,12 @@ public sealed class DashboardAnalyticsService(
             .ToDictionary(
                 session => session.Key,
                 session => session
-                    .GroupBy(x => new { Key = x.SlotId != null ? x.SlotId.Value.ToString() : $"added:{x.Name.ToLowerInvariant()}", x.Name })
+                    .GroupBy(x => x.Name)
                     .Select(exercise => new PplExerciseRow
                     {
-                        Key = exercise.Key.Key,
-                        Name = exercise.Key.Name,
+                        Name = exercise.Key,
                         Sets = exercise
-                            .Select(x => new ActualSetRow { Weight = x.Weight, Reps = x.Reps, LiftName = exercise.Key.Name, LiftKey = exercise.Key.Key })
+                            .Select(x => new ActualSetRow { Weight = x.Weight, Reps = x.Reps, LiftName = exercise.Key })
                             .ToList()
                     })
                     .ToList());
@@ -149,7 +146,7 @@ public sealed class DashboardAnalyticsService(
 
         var strengthSetsBySession = additionalStrengthRows
             .GroupBy(x => x.AdditionalSessionId)
-            .ToDictionary(g => g.Key, g => g.Select(x => new ActualSetRow { Weight = x.Weight, Reps = x.Reps, LiftName = x.Name, LiftKey = x.Name }).ToList());
+            .ToDictionary(g => g.Key, g => g.Select(x => new ActualSetRow { Weight = x.Weight, Reps = x.Reps, LiftName = x.Name }).ToList());
 
         var additional = additionalHeaders
             .Select(s => new AdditionalRow
@@ -182,7 +179,8 @@ public sealed class DashboardAnalyticsService(
             ThisWeek = thisWeek,
             YearToDate = BuildYear(yearStart.Year, yearWorkouts, yearPpl, yearAdditional),
             MonthlyTraining = BuildMonthly(yearStart.Year, yearWorkouts, yearPpl, yearAdditional),
-            StrengthProgress = BuildStrengthProgress(workouts, pplSessions, manualMaxes, today, currentCycle?.Id),
+            StrengthProgress = BuildStrengthProgress(workouts, pplSessions, manualMaxes, today, currentCycle?.Id,
+                await ExerciseMovementKeys.LoadAsync(db, userId)),
             CompoundProgress = await BuildCompoundProgressAsync(userId, manualMaxes),
             RecentRecords = BuildRecords(workouts, pplSessions),
             PersonalRecords = personalRecords,
@@ -273,29 +271,22 @@ public sealed class DashboardAnalyticsService(
         }).ToList();
     }
 
-    private List<StrengthAnalytics> BuildStrengthProgress(List<WorkoutRow> workouts, List<PplSessionRow> ppl, List<ManualMaxRow> manual, DateTime today, int? currentCycleId)
+    private List<StrengthAnalytics> BuildStrengthProgress(List<WorkoutRow> workouts, List<PplSessionRow> ppl,
+        List<ManualMaxRow> manual, DateTime today, int? currentCycleId, ExerciseMovementKeys movements)
     {
         var tracked = workouts
             .Where(w => w.WeekNumber != WeekNumber.Week4)
             .SelectMany(w => w.Sets
                 .Where(s => s.IsMainWork)
-                .Select(s => new Observation { Key = $"531:{s.LiftKey}", Name = s.LiftName, Date = w.Date, CycleId = w.CycleId, Value = weightCalculator.CalculateEstimated1RM(s.Weight, s.Reps) }))
-            .Concat(ppl.SelectMany(s => s.Exercises.SelectMany(e => e.Sets.Select(x => new Observation { Key = $"ppl:{e.Key}", Name = e.Name, Date = s.Date, Value = weightCalculator.CalculateEstimated1RM(x.Weight, x.Reps) }))))
-            .Where(x => x.Value > 0)
-            .ToList();
+                .Select(s => new Observation(s.LiftName, w.Date, weightCalculator.CalculateEstimated1RM(s.Weight, s.Reps), w.CycleId)))
+            .Concat(ppl.SelectMany(s => s.Exercises.SelectMany(e => e.Sets
+                .Select(x => new Observation(e.Name, s.Date, weightCalculator.CalculateEstimated1RM(x.Weight, x.Reps))))));
 
-        // Manual 1RMs join every tracked lift with the matching name; otherwise they form their own row.
-        var trackedNames = tracked.Select(x => x.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        var manualObservations = manual.SelectMany(m =>
-        {
-            var match = ExerciseObservations.MatchName(trackedNames, m.ExerciseName);
-            var keys = match is null
-                ? new List<string> { $"manual:{ExerciseHistoryService.BuildKey(m.ExerciseName)}" }
-                : tracked.Where(t => string.Equals(t.Name, match, StringComparison.OrdinalIgnoreCase)).Select(t => t.Key).Distinct().ToList();
-            return keys.Select(key => new Observation { Key = key, Name = match ?? m.ExerciseName, Date = m.Date, Value = m.Weight, IsManual = true });
-        });
-
-        var observations = tracked.Concat(manualObservations).GroupBy(x => x.Key);
+        // A slot can change exercises, and the same exercise can appear in many slots or programs.
+        var observations = tracked
+            .Concat(manual.Select(m => new Observation(m.ExerciseName, m.Date, m.Weight, IsManual: true)))
+            .Where(x => x.Value > 0 && !string.IsNullOrWhiteSpace(x.Name))
+            .GroupBy(x => movements.For(x.Name));
         return observations.Select(group =>
         {
             var items = group
@@ -303,15 +294,17 @@ public sealed class DashboardAnalyticsService(
                 .Select(session => session.OrderByDescending(x => x.Value).First())
                 .OrderBy(x => x.Date)
                 .ToList();
-            var name = group.Where(x => !x.IsManual).OrderBy(x => x.Date).Select(x => x.Name).LastOrDefault() ?? items.Last().Name;
+            var name = (group.Where(x => !x.IsManual).MaxBy(x => x.Date)?.Name ?? items.Last().Name).Trim();
             return new StrengthAnalytics
             {
                 ExerciseKey = group.Key, ExerciseName = name, Current = items.Last().Value,
+                AlternateNames = group.Select(x => x.Name.Trim()).Except([name], StringComparer.OrdinalIgnoreCase).ToList(),
                 PreviousCycle = currentCycleId is null ? null : items.Where(x => x.CycleId is not null && x.CycleId < currentCycleId).Select(x => (double?)x.Value).LastOrDefault(),
                 ThreeMonthsAgo = AtOrBefore(items, today.AddMonths(-3)), SixMonthsAgo = AtOrBefore(items, today.AddMonths(-6)), OneYearAgo = AtOrBefore(items, today.AddYears(-1)),
                 History = items.Select(x => new StrengthPoint { Date = x.Date, Value = x.Value }).ToList()
             };
-        }).OrderBy(x => x.ExerciseName).ToList();
+        }).OrderByDescending(x => x.ExerciseKey.StartsWith("lift:", StringComparison.Ordinal))
+            .ThenBy(x => x.ExerciseName).ToList();
     }
 
     /// <summary>All-time (not windowed) per-session best e1RM for the four main compounds.</summary>
@@ -449,11 +442,11 @@ public sealed class DashboardAnalyticsService(
     private sealed class CurrentCycleRow { public int Id { get; init; } public string Name { get; init; } = ""; public string? CurrentWeek { get; init; } public int Planned { get; init; } public int Completed { get; init; } public int Additional { get; init; } }
     private sealed class WorkoutRow { public DateTime Date { get; init; } public int CycleId { get; init; } public int CycleNumber { get; init; } public LiftType LiftType { get; init; } public WeekNumber WeekNumber { get; init; } public List<ActualSetRow> Sets { get; init; } = []; }
     private sealed class PplSessionRow { public DateTime Date { get; init; } public List<PplExerciseRow> Exercises { get; init; } = []; }
-    private sealed class PplExerciseRow { public string Key { get; init; } = ""; public string Name { get; init; } = ""; public List<ActualSetRow> Sets { get; init; } = []; }
+    private sealed class PplExerciseRow { public string Name { get; init; } = ""; public List<ActualSetRow> Sets { get; init; } = []; }
     private sealed class AdditionalRow { public DateTime Date { get; init; } public SessionType Type { get; init; } public List<CardioRow> Cardio { get; init; } = []; public List<ActualSetRow> StrengthSets { get; init; } = []; }
-    private sealed class ActualSetRow { public double Weight { get; init; } public int Reps { get; init; } public string LiftName { get; init; } = ""; public string LiftKey { get; init; } = ""; public bool IsWarmup { get; init; } public bool IsMainWork { get; init; } }
+    private sealed class ActualSetRow { public double Weight { get; init; } public int Reps { get; init; } public string LiftName { get; init; } = ""; public bool IsWarmup { get; init; } public bool IsMainWork { get; init; } }
     private sealed record RecordObservation(string ExerciseName, DateTime Date, double Weight, int Reps, bool IsManual = false);
     private sealed class CardioRow { public double Quantity { get; init; } public CardioUnit Unit { get; init; } }
-    private sealed class Observation { public string Key { get; init; } = ""; public string Name { get; init; } = ""; public DateTime Date { get; init; } public int? CycleId { get; init; } public double Value { get; init; } public bool IsManual { get; init; } }
+    private sealed record Observation(string Name, DateTime Date, double Value, int? CycleId = null, bool IsManual = false);
     private sealed record ManualMaxRow(string ExerciseName, DateTime Date, double Weight);
 }

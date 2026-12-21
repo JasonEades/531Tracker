@@ -147,33 +147,7 @@ else
     @if (analytics.StrengthProgress.Count > 0)
     {
         <div class="card analytics-card">
-            <div class="card-header">Estimated 1RM by Lift</div>
-            <p class="analytics-description">Estimated 1RM uses the existing rounded Epley formula and actual completed sets, plus any <a href="/past-maxes">past 1RMs you entered</a>.</p>
-            <div class="estimated-1rm-table-wrapper">
-                <table class="estimated-1rm-table">
-                    <thead>
-                        <tr>
-                            <th scope="col">Lift</th>
-                            <th scope="col">Current</th>
-                            <th scope="col">3 months</th>
-                            <th scope="col">6 months</th>
-                            <th scope="col">1 year</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach (var item in analytics.StrengthProgress)
-                        {
-                            <tr>
-                                <th scope="row">@item.ExerciseName</th>
-                                <td>@FormatWeight(item.Current)</td>
-                                <td>@FormatWeight(item.ThreeMonthsAgo)</td>
-                                <td>@FormatWeight(item.SixMonthsAgo)</td>
-                                <td>@FormatWeight(item.OneYearAgo)</td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
-            </div>
+            <EstimatedMaxTable Lifts="analytics.StrengthProgress" />
         </div>
     }
     else

@@ -1,0 +1,67 @@
+@{
+    var query = search.Trim();
+    var matches = query.Length == 0 ? Lifts : Lifts.Where(lift =>
+        lift.ExerciseName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+        lift.AlternateNames.Any(name => name.Contains(query, StringComparison.OrdinalIgnoreCase))).ToList();
+}
+
+<div class="card-header estimated-1rm-header">
+    Estimated 1RM by Lift
+    @if (Lifts.Count > PageSize)
+    {
+        <input type="search" class="form-control" placeholder="Search lifts…" aria-label="Search lifts"
+               @bind="search" @bind:event="oninput" @bind:after="ResetPage" />
+    }
+</div>
+@if (matches.Count == 0)
+{
+    <div class="card-body" role="status">No matching lifts.</div>
+}
+else
+{
+    <table class="estimated-1rm-table" aria-label="Estimated one-rep maxes in pounds">
+        <thead>
+            <tr>
+                <th scope="col">Lift (lb)</th>
+                <th scope="col">Now</th>
+                <th scope="col" aria-label="3 months ago">3 mo</th>
+                <th scope="col" aria-label="6 months ago">6 mo</th>
+                <th scope="col" aria-label="1 year ago">1 yr</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var item in matches.Skip(offset).Take(PageSize))
+            {
+                <tr>
+                    <th scope="row">@item.ExerciseName</th>
+                    <td>@FormatMax(item.Current)</td>
+                    <td>@FormatMax(item.ThreeMonthsAgo)</td>
+                    <td>@FormatMax(item.SixMonthsAgo)</td>
+                    <td>@FormatMax(item.OneYearAgo)</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+    @if (matches.Count > PageSize)
+    {
+        <div class="estimated-1rm-pager">
+            <button type="button" class="btn btn-sm btn-outline" disabled="@(offset == 0)"
+                    @onclick="() => offset -= PageSize">Previous</button>
+            <span role="status">@(offset + 1)–@Math.Min(offset + PageSize, matches.Count) of @matches.Count</span>
+            <button type="button" class="btn btn-sm btn-outline" disabled="@(offset + PageSize >= matches.Count)"
+                    @onclick="() => offset += PageSize">Next</button>
+        </div>
+    }
+}
+<div class="estimated-1rm-note">Epley estimates from completed sets and <a href="/past-maxes">past 1RMs</a>.</div>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<StrengthAnalytics> Lifts { get; set; } = [];
+
+    private const int PageSize = 6;
+    private string search = "";
+    private int offset;
+
+    private void ResetPage() => offset = 0;
+    private static string FormatMax(double? value) => value?.ToString("N0") ?? "—";
+}

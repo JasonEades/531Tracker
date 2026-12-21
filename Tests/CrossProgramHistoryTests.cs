@@ -81,6 +81,53 @@ public sealed class CrossProgramHistoryTests
     }
 
     [Fact]
+    public async Task PushdownHistoryPrefersCurrentProgramBySetAndKeepsHeaviestLoadSeparate()
+    {
+        await using var connection = await OpenAsync();
+        await using var db = await CreateContextAsync(connection);
+        var (program, lastWeek, open) = await SeedPplProgramAsync(db, "owner",
+            exerciseName: "Tricep Pushdown", loggedName: "Cable Triceps Pushdowns", loggedWeight: 55);
+        program.Split = TrainingSplit.FullBody;
+        var (_, otherSplit, _) = await SeedPplProgramAsync(db, "owner",
+            loggedName: "Tricep Pushdown", loggedWeight: 70);
+        otherSplit.OccurredOn = open.OccurredOn.AddDays(-2);
+        var previousSets = lastWeek.Exercises.Single().Sets;
+        previousSets.Single(s => s.SetNumber == 1).ActualReps = 13;
+        previousSets.Single(s => s.SetNumber == 2).ActualReps = 11;
+        previousSets.Single(s => s.SetNumber == 3).IsCompleted = false;
+
+        // The most recent session was partial. Set 2 should still reference the previous week.
+        var partial = new PplSession
+        {
+            Program = program, DayTemplate = open.DayTemplate, Status = WorkoutStatus.Completed,
+            OccurredOn = open.OccurredOn.AddDays(-7),
+            Exercises = [new PplSessionExercise
+            {
+                ExerciseName = "Tricep Push-down",
+                Sets = [new PplSessionSet { SetNumber = 1, ActualWeight = 60, ActualReps = 12, IsCompleted = true }]
+            }]
+        };
+        db.PplSessions.Add(partial);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        var sessions = new PplSessionService(db, new TestCurrentUserService("owner"));
+        var exercise = (await sessions.GetSessionWithDetailsAsync(open.Id))!.Exercises.Single();
+        Assert.Equal(70, exercise.EffectiveSuggestedWeight);
+        var last = (await sessions.GetPreviousSetsAsync(open.Id))[exercise.Id];
+        Assert.Equal(12, last[1].Reps);
+        Assert.Equal(60, last[1].Weight);
+        Assert.Null(last[1].Source);
+        Assert.Equal(11, last[2].Reps);
+        Assert.Equal(55, last[2].Weight);
+        Assert.Equal("PPL", last[3].Source);
+        Assert.Equal(70, last[3].Weight);
+        var atWeight = (await sessions.GetSameWeightPreviousSetsAsync(open.Id))[exercise.Id];
+        Assert.Equal(13, atWeight.Single(s => s.SetNumber == 1 && s.Weight == 55).Reps);
+        Assert.Equal("PPL", atWeight.Single(s => s.SetNumber == 1 && s.Weight == 70).Source);
+    }
+
+    [Fact]
     public async Task LibrarySuggestionUsesPplHistoryForOwnerOnly()
     {
         await using var connection = await OpenAsync();

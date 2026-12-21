@@ -63,7 +63,8 @@ public static partial class ExerciseNameMatcher
     {
         var text = NonAlphaNumeric().Replace(name.ToLowerInvariant().Replace("-", " "), " ");
         text = JoinedUpPattern().Replace(text, "$1up");
-        text = text.Replace("trap bar", "trapbar").Replace("ez bar", "ezbar").Replace("pull down", "pulldown");
+        text = text.Replace("trap bar", "trapbar").Replace("ez bar", "ezbar")
+            .Replace("pull down", "pulldown").Replace("push down", "pushdown");
 
         var tokens = new List<string>();
         foreach (var raw in text.Split(' ', StringSplitOptions.RemoveEmptyEntries))
