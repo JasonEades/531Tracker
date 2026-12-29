@@ -4,55 +4,83 @@
 <section class="card mb-4" id="gym-equipment" aria-labelledby="gym-equipment-title">
     <div class="card-body">
         <h2 id="gym-equipment-title">Gym equipment</h2>
-        <p class="text-muted">Select what you can use at your gym. The exercise library and workout pickers will show exercises that fit your setup. Save an empty list for bodyweight training.</p>
+        <p class="text-muted">Changes save automatically to your account. The library and workout pickers use your selections. Clear the selection for bodyweight training.</p>
 
-        <div class="flex gap-1 mt-2 mb-2">
-            <button type="button" class="btn btn-outline btn-sm" @onclick="SelectAll" disabled="@Disabled">Select all</button>
-            <button type="button" class="btn btn-outline btn-sm" @onclick="selected.Clear" disabled="@Disabled">Clear selection</button>
-        </div>
-        <fieldset class="equipment-group" disabled="@Disabled">
-            <legend>Free weights and accessories</legend>
-            <div class="equipment-grid">@EquipmentChoices(GymEquipmentProfile.FreeWeights)</div>
-        </fieldset>
-        <fieldset class="equipment-group" disabled="@Disabled">
-            <legend>Machines and cable attachments</legend>
-            <div class="equipment-grid">@EquipmentChoices(GymEquipmentProfile.Machines)</div>
-        </fieldset>
-
-        <div class="flex gap-1 mt-3">
-            <button type="button" class="btn btn-primary" @onclick="() => Save(new GymEquipmentProfile(selected))" disabled="@Disabled">Save equipment</button>
-            @if (configured)
-            {
-                <button type="button" class="btn btn-outline" @onclick="() => Save(null)" disabled="@Disabled">Remove equipment list</button>
-            }
-        </div>
-        @if (error is not null)
+        @if (loading)
         {
-            <p class="text-danger mt-2" role="alert">@error</p>
+            <p role="status">Loading your equipment…</p>
         }
-        @if (status is not null)
+        else
         {
-            <p class="text-muted mt-2" role="status">@status</p>
+            <div class="flex gap-1 mt-2 mb-2">
+                <button type="button" class="btn btn-outline btn-sm" @onclick="SelectAll">Select all</button>
+                <button type="button" class="btn btn-outline btn-sm" @onclick="() => Clear(true)">Clear selection</button>
+            </div>
+            <fieldset class="equipment-group">
+                <legend>Free weights and accessories</legend>
+                <div class="equipment-grid">@EquipmentChoices(GymEquipmentProfile.FreeWeights)</div>
+            </fieldset>
+            <fieldset class="equipment-group">
+                <legend>Machines and cable attachments</legend>
+                <div class="equipment-grid">@EquipmentChoices(GymEquipmentProfile.Machines)</div>
+            </fieldset>
+
+            <fieldset class="equipment-group">
+                <legend>My machines</legend>
+                @foreach (var item in machines.Order(StringComparer.OrdinalIgnoreCase))
+                {
+                    <div class="machine-row" @key="item">
+                        @EquipmentChoices([item])
+                        <button type="button" class="btn btn-ghost btn-sm" aria-label="Remove @item" @onclick="() => RemoveMachine(item)">Remove</button>
+                    </div>
+                }
+                <form class="machine-row mt-2" @onsubmit="AddMachine" @onsubmit:preventDefault>
+                    <input class="form-control" aria-label="New machine name" placeholder="New machine name" maxlength="100"
+                           required @bind="machineName" @bind:event="oninput" />
+                    <button class="btn btn-primary btn-sm" type="submit">+ Add machine</button>
+                </form>
+                <p class="option-hint">Use the same name in the Equipment field of your custom exercises.</p>
+                @if (nameError is not null)
+                {
+                    <p class="text-danger" role="alert">@nameError</p>
+                }
+            </fieldset>
+            <div class="flex flex-wrap gap-1 items-center mt-3">
+                @if (configured)
+                {
+                    <button type="button" class="btn btn-outline btn-sm" @onclick="() => Clear(false)">Remove equipment list</button>
+                }
+                <span class="text-muted" role="status">@(saving ? "Saving…" : status)</span>
+            </div>
+            @if (error is not null)
+            {
+                <p class="text-danger mt-2" role="alert">@error <button type="button" class="btn btn-outline btn-sm" @onclick="Save">Retry</button></p>
+            }
         }
     </div>
 </section>
 
 @code {
     private readonly HashSet<string> selected = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> machines = new(StringComparer.OrdinalIgnoreCase);
+    private string machineName = "";
+    private string? nameError;
+    private bool pending;
     private bool loading = true;
     private bool saving;
     private bool configured;
     private string? status;
     private string? error;
-    private bool Disabled => loading || saving;
 
     protected override async Task OnInitializedAsync()
     {
         if (!RendererInfo.IsInteractive) return;
 
-        var profile = await Gym.GetAsync();
-        if (profile is not null) selected.UnionWith(profile.Equipment);
-        configured = profile is not null;
+        var (profile, enabled) = await Gym.GetSettingsAsync();
+        selected.UnionWith(profile.Equipment);
+        machines.UnionWith(profile.CustomMachines);
+        configured = enabled;
+        status = enabled ? $"{selected.Count} selected" : "Equipment matching is off.";
         loading = false;
     }
 
@@ -66,26 +94,69 @@
         }
     </text>;
 
-    private void Toggle(string item, bool enabled)
+    private Task Toggle(string item, bool enabled)
     {
         if (enabled) selected.Add(item);
         else selected.Remove(item);
+        configured = true;
+        return Save();
     }
 
-    private void SelectAll() => selected.UnionWith(GymEquipmentProfile.Options);
-
-    private async Task Save(GymEquipmentProfile? profile)
+    private Task SelectAll()
     {
-        if (Disabled) return;
+        selected.UnionWith(GymEquipmentProfile.Options);
+        selected.UnionWith(machines);
+        configured = true;
+        return Save();
+    }
 
+    private Task Clear(bool matchBodyweight)
+    {
+        selected.Clear();
+        configured = matchBodyweight;
+        return Save();
+    }
+
+    private async Task AddMachine()
+    {
+        try
+        {
+            var name = GymEquipmentProfile.ValidateMachineName(machineName);
+            if (!machines.Add(name))
+                throw new ArgumentException("That machine is already in your list.");
+            nameError = null;
+            machineName = "";
+            await Toggle(name, true);
+        }
+        catch (ArgumentException ex)
+        {
+            nameError = ex.Message;
+        }
+    }
+
+    private Task RemoveMachine(string name)
+    {
+        machines.Remove(name);
+        selected.Remove(name);
+        nameError = null;
+        return Save();
+    }
+
+    private async Task Save()
+    {
+        // Coalesce rapid toggles so an earlier request can never overwrite the latest selection.
+        pending = true;
+        if (saving) return;
         saving = true;
         status = error = null;
         try
         {
-            await Gym.SaveAsync(profile);
-            configured = profile is not null;
-            if (!configured) selected.Clear();
-            status = configured ? "Gym equipment saved." : "Equipment matching is off.";
+            while (pending)
+            {
+                pending = false;
+                await Gym.SaveSettingsAsync(new GymEquipmentProfile(selected, machines), configured);
+            }
+            status = configured ? $"Saved · {selected.Count} selected" : "Equipment matching is off.";
         }
         catch (Exception ex)
         {

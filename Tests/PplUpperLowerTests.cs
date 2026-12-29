@@ -18,6 +18,105 @@ namespace FiveThreeOneTracker.Tests;
 public sealed class PplUpperLowerTests
 {
     [Fact]
+    public async Task DefaultsUpdateRegularDaysAndUntouchedSessionsButPreserveCustomWeeksAndLogs()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = await CreateDatabaseAsync(connection);
+        db.Users.Add(new ApplicationUser { Id = "owner" });
+        await db.SaveChangesAsync();
+        var user = new TestCurrentUserService("owner");
+        var library = new ExerciseLibraryService(db, user);
+        var programs = CreateProgramService(db, user);
+        var sessions = new PplSessionService(db, user);
+        await library.SaveDefaultsAsync(-1, 5, 5, 5, false);
+        var program = await programs.CreateProgramAsync("PPL UL", 5);
+        var days = await programs.GetWeekWorkoutTemplatesAsync(program.Id, 1);
+        var bench = days[0].ExerciseSlots.Single(s => s.ExerciseDefinitionId == -1);
+        Assert.Equal((5, 5, 5), (bench.TargetSets, bench.RepsMin, bench.RepsMax));
+        var drafts = days.Select(day => new PplWorkoutDayDraft(day.Id, day.Name,
+            day.ExerciseSlots.Select(slot => new PplWorkoutExerciseDraft(
+                slot.Id, slot.ExerciseName, slot.MuscleGroup, slot.TargetSets, slot.RepsMin, slot.RepsMax,
+                slot.IsBodyweight, slot.ProgressionIncrement, slot.StartingWeight, slot.CurrentWeight,
+                slot.ExerciseDefinitionId)).ToList())).ToList();
+        await programs.ConfigureWeekWorkoutsAsync(program.Id, 2, drafts);
+        var session = await programs.StartSessionAsync(program.Id, days[0].Id);
+        await library.SaveDefaultsAsync(-1, 4, 6, 8, false);
+        Assert.Equal(5, bench.TargetSets);
+        await library.SaveDefaultsAsync(-1, 3, 8, 12, true);
+        db.ChangeTracker.Clear();
+        var updated = (await sessions.GetSessionWithDetailsAsync(session.Id))!;
+        var press = updated.Exercises.Single(e => e.ExerciseSlot!.ExerciseDefinitionId == -1);
+        Assert.Equal((3, 8, 12), (press.TargetSets, press.RepsMin, press.RepsMax));
+        Assert.Equal(3, press.Sets.Count);
+        Assert.All(press.Sets, set => Assert.Equal(12, set.TargetReps));
+        await sessions.StartSessionAsync(session.Id);
+        await LogSetAsync(sessions, updated, press.ExerciseName, 135, 10);
+        await library.SaveDefaultsAsync(-1, 6, 3, 5, true);
+        db.ChangeTracker.Clear();
+        var logged = await db.PplSessionExercises.Include(e => e.Sets).SingleAsync(e => e.Id == press.Id);
+        Assert.Equal(3, logged.Sets.Count);
+        Assert.Contains(logged.Sets, set => set.ActualWeight == 135 && set.ActualReps == 10);
+        Assert.Equal(6, (await db.PplExerciseSlots.FindAsync(bench.Id))!.TargetSets);
+        var custom = await programs.GetWeekWorkoutTemplatesAsync(program.Id, 2);
+        Assert.Equal(5, custom[0].ExerciseSlots.Single(s => s.ExerciseDefinitionId == -1).TargetSets);
+    }
+
+    [Theory]
+    [InlineData(PplDayType.Pull, "Barbell Row")]
+    [InlineData(PplDayType.Upper, "T-Bar Row")]
+    public async Task CustomMachineRowsAreAvailableForBackSwaps(PplDayType day, string row)
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = await CreateDatabaseAsync(connection);
+        db.Users.Add(new ApplicationUser { Id = "owner" });
+        await db.SaveChangesAsync();
+        var user = new TestCurrentUserService("owner");
+        var library = new ExerciseLibraryService(db, user);
+        var grips = new List<int>();
+        for (var i = 1; i <= 4; i++)
+        {
+            var grip = await library.CreateCustomExerciseAsync($"Chest Supported Row Machine v{i}",
+                MuscleGroup.Back, "", "Chest Supported Row Machine", "", $"Grip {i}");
+            grips.Add(grip.Id);
+        }
+
+        var programs = CreateProgramService(db, user);
+        var program = await programs.CreateProgramAsync("PPL UL", 5);
+        var template = program.DayTemplates.Single(d => d.DayType == day);
+        var session = await programs.StartSessionAsync(program.Id, template.Id);
+        var exercise = session.Exercises.Single(e => e.ExerciseName == row);
+        var calculator = new WeightCalculator();
+        var swaps = new PplExerciseSwapService(db, user, new EstimatedStrengthService(db, calculator),
+            calculator, new AccessoryService(db, user));
+        var gym = new GymEquipmentProfile(["Chest supported row machine"]);
+        async Task<List<int>> VisibleRows() => (await swaps.GetSwapOptionsAsync(exercise.Id))
+            .Where(d => gym.CanPerform(d.Equipment)).Select(d => d.Id).ToList();
+
+        Assert.Equal(grips, await VisibleRows());
+        await library.SaveDefaultsAsync(grips[0], 5, 6, 9, false);
+        await library.SaveDefaultsAsync(grips[1], 2, 12, 15, false);
+        var add = await swaps.GetAddExerciseOptionsAsync(session.Id);
+        Assert.Equal(5, add.Exercises.Single(e => e.Id == grips[0]).ExerciseDefaults.Single().Sets);
+        var originalSets = exercise.ExerciseSlot!.TargetSets;
+        await swaps.SwapAsync(exercise.Id, grips[1], PplSwapScope.ThisWorkout);
+        Assert.Equal(2, exercise.Sets.Count);
+        Assert.Equal(originalSets, exercise.ExerciseSlot.TargetSets);
+        await swaps.SwapAsync(exercise.Id, exercise.ExerciseSlot.ExerciseDefinitionId!.Value, PplSwapScope.ThisWorkout);
+        Assert.Equal(originalSets, exercise.Sets.Count);
+        Assert.Equal(exercise.ExerciseSlot.RepsMax, exercise.RepsMax);
+        await swaps.SwapAsync(exercise.Id, grips[0], PplSwapScope.FutureWorkouts);
+        db.ChangeTracker.Clear();
+        var swapped = await db.PplSessionExercises.Include(e => e.ExerciseSlot).Include(e => e.Sets)
+            .SingleAsync(e => e.Id == exercise.Id);
+        Assert.Equal((5, 6, 9), (swapped.ExerciseSlot!.TargetSets, swapped.RepsMin, swapped.RepsMax));
+        Assert.Equal([1, 2, 3, 4, 5], swapped.Sets.Select(s => s.SetNumber).Order());
+        Assert.All(swapped.Sets, s => Assert.Equal(9, s.TargetReps));
+        Assert.Equal(grips.Skip(1), await VisibleRows());
+    }
+
+    [Fact]
     public async Task PplUpperLowerRotatesThroughFiveDaysAndSupportsWeeklyCustomizationAndExports()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");

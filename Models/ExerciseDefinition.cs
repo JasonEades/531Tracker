@@ -32,4 +32,5 @@ public class ExerciseDefinition
     public ApplicationUser? User { get; set; }
 
     public ICollection<ExerciseHelpVideoOverride> HelpVideoOverrides { get; set; } = [];
+    public ICollection<ExerciseDefault> ExerciseDefaults { get; set; } = [];
 }

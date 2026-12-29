@@ -84,9 +84,11 @@ public class PplExerciseSwapService(
         var exercise = await LoadSwappableExerciseAsync(sessionExerciseId, userId);
 
         var definition = await db.ExerciseDefinitions.AsNoTracking()
+            .Include(d => d.ExerciseDefaults.Where(t => t.UserId == userId))
             .FirstOrDefaultAsync(d => d.Id == exerciseDefinitionId && (d.UserId == null || d.UserId == userId))
             ?? throw new InvalidOperationException("The selected exercise is unavailable.");
 
+        var target = definition.ExerciseDefaults.SingleOrDefault();
         var isBodyweight = IsBodyweight(definition);
         var history = isBodyweight ? null : await GetHeaviestWeightAsync(exercise, userId, definition.Name);
         var seededWeight = history?.Weight;
@@ -95,12 +97,12 @@ public class PplExerciseSwapService(
             var profile = await estimatedStrength.GetProfileAsync(userId);
             var oneRepMax = profile.GetOneRepMax(definition.Name);
             seededWeight = oneRepMax is > 0
-                ? weightCalculator.RoundToNearest5(oneRepMax.Value / (1 + exercise.RepsMax / 30.0))
+                ? weightCalculator.RoundToNearest5(oneRepMax.Value / (1 + (target?.RepsMax ?? exercise.ExerciseSlot!.RepsMax) / 30.0))
                 : null;
         }
 
         var barId = isBodyweight ? null : await PreviousBarAsync(userId, exercise.Session, definition.Name);
-        ApplySwap(exercise, definition.Name, definition.Id, definition.PrimaryMuscle, isBodyweight, seededWeight, barId, scope);
+        ApplySwap(exercise, definition.Name, definition.Id, definition.PrimaryMuscle, isBodyweight, seededWeight, barId, scope, target);
         await db.SaveChangesAsync();
         return history;
     }
@@ -144,12 +146,13 @@ public class PplExerciseSwapService(
             throw new InvalidOperationException("The selected accessory is unavailable.");
 
         var definition = accessory.ExerciseDefinition;
+        var target = definition is null ? null : await db.ExerciseDefaults.FindAsync(userId, definition.Id);
         var name = definition?.Name ?? accessory.Name.Trim();
         var isBodyweight = IsBodyweight(definition);
         var history = isBodyweight ? null : await GetHeaviestWeightAsync(exercise, userId, name);
         var barId = isBodyweight ? null : await PreviousBarAsync(userId, exercise.Session, name);
         ApplySwap(exercise, name, definition?.Id, definition?.PrimaryMuscle ?? exercise.ExerciseSlot!.MuscleGroup,
-            isBodyweight, history?.Weight, barId, scope);
+            isBodyweight, history?.Weight, barId, scope, target);
         await db.SaveChangesAsync();
         return history;
     }
@@ -174,6 +177,7 @@ public class PplExerciseSwapService(
 
         var taken = existing.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var exercises = (await db.ExerciseDefinitions.AsNoTracking()
+                .Include(d => d.ExerciseDefaults.Where(t => t.UserId == userId))
                 .Where(d => d.UserId == null || d.UserId == userId)
                 .ToListAsync())
             .Where(d => !taken.Contains(d.Name))
@@ -199,8 +203,8 @@ public class PplExerciseSwapService(
 
     public async Task<PplSessionExercise> AddExerciseAsync(int sessionId, PplAddExerciseRequest request)
     {
-        if (request.Sets is < 1 or > 10)
-            throw new InvalidOperationException("Sets must be between 1 and 10.");
+        if (request.Sets is < 1 or > 20)
+            throw new InvalidOperationException("Sets must be between 1 and 20.");
         if (request.RepsMin < 1 || request.RepsMax > PplSessionService.MaxReps || request.RepsMin > request.RepsMax)
             throw new InvalidOperationException($"Reps must be between 1 and {PplSessionService.MaxReps}, with the minimum no higher than the maximum.");
 
@@ -257,15 +261,11 @@ public class PplExerciseSwapService(
             ExerciseName = name,
             AddedMuscleGroup = muscle,
             AddedIsBodyweight = isBodyweight,
-            TargetSets = request.Sets,
-            RepsMin = request.RepsMin,
-            RepsMax = request.RepsMax,
             SuggestedWeight = weight,
             BarId = isBodyweight ? null : await PreviousBarAsync(userId, session, name),
             OrderInSession = session.Exercises.Count == 0 ? 1 : session.Exercises.Max(e => e.OrderInSession) + 1
         };
-        for (var i = 1; i <= request.Sets; i++)
-            exercise.Sets.Add(new PplSessionSet { SetNumber = i, TargetReps = request.RepsMax });
+        exercise.SetTargets(request.Sets, request.RepsMin, request.RepsMax);
         session.Exercises.Add(exercise);
         await db.SaveChangesAsync();
         return exercise;
@@ -311,11 +311,17 @@ public class PplExerciseSwapService(
         (await PplSessionService.FindPreviousBarsAsync(db, userId, session, [name])).GetValueOrDefault(name);
 
     private static void ApplySwap(PplSessionExercise exercise, string name, int? definitionId, MuscleGroup muscle,
-        bool isBodyweight, double? weight, int? barId, PplSwapScope scope)
+        bool isBodyweight, double? weight, int? barId, PplSwapScope scope, ExerciseDefault? target)
     {
+        var slot = exercise.ExerciseSlot!;
+        if (target is not null)
+            target.ApplyTo(exercise);
+        else if (exercise.IsOneOffSwap)
+            exercise.SetTargets(slot.TargetSets, slot.RepsMin, slot.RepsMax);
+
         if (scope == PplSwapScope.FutureWorkouts)
         {
-            var slot = exercise.ExerciseSlot!;
+            target?.ApplyTo(slot);
             slot.ExerciseName = name;
             slot.ExerciseDefinitionId = definitionId;
             slot.MuscleGroup = muscle;

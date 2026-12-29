@@ -14,6 +14,86 @@ namespace FiveThreeOneTracker.Tests;
 public sealed class ExerciseLibraryTests
 {
     [Fact]
+    public async Task CustomMachinesAndSelectionsSurviveReloadPerUser()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        using var services = new ServiceCollection()
+            .AddDbContextFactory<AppDbContext>(options => options.UseSqlite(connection)
+                .ConfigureWarnings(w => w.Ignore(RelationalEventId.PendingModelChangesWarning)))
+            .BuildServiceProvider();
+        var factory = services.GetRequiredService<IDbContextFactory<AppDbContext>>();
+        await using var db = await factory.CreateDbContextAsync();
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync("20261210213324_AddEquipmentLoadingPresets");
+        await db.Database.ExecuteSqlRawAsync("""
+            INSERT INTO "AspNetUsers" ("Id", "GymEquipment", "EmailConfirmed", "PhoneNumberConfirmed",
+                "TwoFactorEnabled", "LockoutEnabled", "AccessFailedCount", "IsEnabled")
+            VALUES ('a', 'Barbell;Cable station', FALSE, FALSE, FALSE, FALSE, 0, TRUE)
+            """);
+        await migrator.MigrateAsync();
+        db.Users.Add(new ApplicationUser { Id = "b" });
+        await db.SaveChangesAsync();
+
+        GymEquipmentService Open(string id) => new(factory, new TestCurrentUserService(id));
+        var original = (await Open("a").GetAsync())!;
+        await Open("a").SaveAsync(new GymEquipmentProfile([.. original.Equipment, "  Lever Row  ", "lever row"]));
+        await Open("b").SaveAsync(new GymEquipmentProfile(["Leg press machine"]));
+        var saved = (await Open("a").GetAsync())!;
+        Assert.True(saved.CanPerform("barbell, cable, Lever row"));
+        Assert.Single(saved.CustomMachines);
+        Assert.False(saved.CanPerform("Leg press machine"));
+        Assert.Equal(GymExerciseAvailability.Unknown, (await Open("b").GetAsync())!.Check("Lever Row"));
+        await Open("a").SaveAsync(new GymEquipmentProfile(["Barbell"], saved.CustomMachines));
+        var uncheckedMachine = (await Open("a").GetAsync())!;
+        Assert.Equal(GymExerciseAvailability.MissingEquipment, uncheckedMachine.Check("Lever Row"));
+        Assert.False(uncheckedMachine.CanPerform("Cable"));
+        await Open("a").SaveAsync(null);
+        Assert.Null(await Open("a").GetAsync());
+        Assert.Single((await Open("a").GetSettingsAsync()).Profile.CustomMachines);
+        await Open("a").SaveSettingsAsync(new GymEquipmentProfile([]), false);
+        Assert.Empty((await Open("a").GetSettingsAsync()).Profile.CustomMachines);
+    }
+
+    [Theory]
+    [InlineData("  ")]
+    [InlineData("machine;barbell")]
+    [InlineData("Leg press, rack")]
+    [InlineData("Cable or pulley")]
+    [InlineData("Harness optional")]
+    [InlineData("CHEST-SUPPORTED ROW MACHINE")]
+    public void InvalidMachineNamesAreRejected(string name) =>
+        Assert.Throws<ArgumentException>(() => GymEquipmentProfile.ValidateMachineName(name));
+
+    [Fact]
+    public async Task ExerciseDefaultsArePrivateValidatedAndCanBeCleared()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options);
+        await db.Database.EnsureCreatedAsync();
+        db.Users.AddRange(new ApplicationUser { Id = "a" }, new ApplicationUser { Id = "b" });
+        await db.SaveChangesAsync();
+        var a = new ExerciseLibraryService(db, new TestCurrentUserService("a"));
+        var b = new ExerciseLibraryService(db, new TestCurrentUserService("b"));
+        var custom = await a.CreateCustomExerciseAsync("Custom row", MuscleGroup.Back, "", "Lever Row", "", "Grip 1");
+        await Assert.ThrowsAsync<ArgumentException>(() => b.SaveDefaultsAsync(custom.Id, 4, 6, 10, true));
+        await Assert.ThrowsAsync<ArgumentException>(() => a.SaveDefaultsAsync(-1, 0, 6, 10, true));
+        await Assert.ThrowsAsync<ArgumentException>(() => a.SaveDefaultsAsync(-1, 21, 6, 10, true));
+        await Assert.ThrowsAsync<ArgumentException>(() => a.SaveDefaultsAsync(-1, 3, 12, 8, true));
+        await Assert.ThrowsAsync<ArgumentException>(() => a.SaveDefaultsAsync(-1, 3, 0, 8, true));
+        await Assert.ThrowsAsync<ArgumentException>(() => a.SaveDefaultsAsync(-1, 3, 8, 101, true));
+        await a.SaveDefaultsAsync(-1, 5, 5, 5, false);
+        await b.SaveDefaultsAsync(-1, 2, 10, 15, false);
+        db.ChangeTracker.Clear();
+        Assert.Equal(5, (await a.GetExerciseAsync(-1))!.ExerciseDefaults.Single().Sets);
+        Assert.Equal(2, (await b.GetExercisesAsync()).Single(e => e.Id == -1).ExerciseDefaults.Single().Sets);
+        await a.ClearDefaultsAsync(-1);
+        Assert.Empty((await a.GetExerciseAsync(-1))!.ExerciseDefaults);
+        Assert.Equal(2, (await b.GetExerciseAsync(-1))!.ExerciseDefaults.Single().Sets);
+    }
+
+    [Fact]
     public async Task GymEquipmentIsPrivateAndAnEmptyProfileStillMatchesBodyweightExercises()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
@@ -29,12 +109,15 @@ public sealed class ExerciseLibraryTests
 
         var homeGym = new GymEquipmentService(dbFactory, new TestCurrentUserService("home"));
         var commercialGym = new GymEquipmentService(dbFactory, new TestCurrentUserService("commercial"));
-        await homeGym.SaveAsync(new GymEquipmentProfile(["Dumbbells", "Flat bench"]));
+        await homeGym.SaveAsync(new GymEquipmentProfile(["Dumbbells", "Flat bench", "Chest supported row machine"]));
 
         var profile = Assert.IsType<GymEquipmentProfile>(await homeGym.GetAsync());
         Assert.True(profile.CanPerform("Dumbbell, flat bench"));
         Assert.True(profile.CanPerform("Dumbbell or kettlebell"));
         Assert.True(profile.CanPerform("Bench or box, dumbbells optional"));
+        Assert.True(profile.CanPerform("Chest Supported Row Machine"));
+        Assert.True(profile.CanPerform("Chest-Supported Row Machine"));
+        Assert.False(profile.CanPerform("T-bar row machine"));
         Assert.False(profile.CanPerform("Dumbbell, incline bench"));
         Assert.False(profile.CanPerform("Barbell, flat bench, rack"));
         Assert.Equal(GymExerciseAvailability.Unknown, profile.Check("Custom machine"));
@@ -45,6 +128,7 @@ public sealed class ExerciseLibraryTests
         var bodyweight = Assert.IsType<GymEquipmentProfile>(await homeGym.GetAsync());
         Assert.True(bodyweight.CanPerform("Bodyweight or dumbbells"));
         Assert.False(bodyweight.CanPerform("Pull-up bar"));
+        Assert.Equal(GymExerciseAvailability.MissingEquipment, bodyweight.Check("Chest Supported Row Machine"));
         Assert.True((await commercialGym.GetAsync())!.CanPerform("Lat pulldown station, close-grip handle"));
         Assert.False(new GymEquipmentProfile(["Cable station"]).CanPerform("Cable, rope attachment"));
         Assert.False(new GymEquipmentProfile(["Cable station"]).CanPerform("Lat pulldown station"));

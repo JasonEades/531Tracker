@@ -46,6 +46,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
     public DbSet<PplExerciseSlot> PplExerciseSlots => Set<PplExerciseSlot>();
     public DbSet<ExerciseDefinition> ExerciseDefinitions => Set<ExerciseDefinition>();
     public DbSet<ExerciseHelpVideoOverride> ExerciseHelpVideoOverrides => Set<ExerciseHelpVideoOverride>();
+    public DbSet<ExerciseDefault> ExerciseDefaults => Set<ExerciseDefault>();
     public DbSet<PplSession> PplSessions => Set<PplSession>();
     public DbSet<PplSessionExercise> PplSessionExercises => Set<PplSessionExercise>();
     public DbSet<PplSessionSet> PplSessionSets => Set<PplSessionSet>();
@@ -253,6 +254,13 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
                   .WithMany()
                   .HasForeignKey(e => e.UserId)
                   .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<ExerciseDefault>(entity =>
+        {
+            entity.HasKey(e => new { e.UserId, e.ExerciseDefinitionId });
+            entity.HasOne<ApplicationUser>().WithMany().HasForeignKey(e => e.UserId);
+            entity.HasOne<ExerciseDefinition>().WithMany(e => e.ExerciseDefaults).HasForeignKey(e => e.ExerciseDefinitionId);
         });
 
         modelBuilder.Entity<ExerciseHelpVideoOverride>(entity =>

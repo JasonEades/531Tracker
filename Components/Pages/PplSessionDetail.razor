@@ -142,6 +142,10 @@ else
                 <div class="ppl-exercise-header">
                     <div>
                         <div class="ppl-exercise-name">@exercise.ExerciseName</div>
+                        @if (!isOneOffSwap && exercise.ExerciseSlot?.ExerciseDefinitionId is int definitionId)
+                        {
+                            <a class="option-hint" href="@($"/exercise-library/{definitionId}#exercise-defaults")">Default sets and reps</a>
+                        }
                         @if (session.Status != WorkoutStatus.Completed && NeedsOtherEquipment(exercise) is { } requirements)
                         {
                             <div class="option-hint">Check gym equipment · @requirements</div>
@@ -313,7 +317,7 @@ else
                         else
                         {
                             <label for="add-exercise-select">Add to this workout only</label>
-                            <select id="add-exercise-select" class="form-control form-control-sm" @bind="addSelection">
+                            <select id="add-exercise-select" class="form-control form-control-sm" @bind="addSelection" @bind:after="PrefillAddTargets">
                                 @foreach (var group in VisibleAddExercises.GroupBy(d => d.PrimaryMuscle))
                                 {
                                     <optgroup label="@group.Key">
@@ -336,7 +340,7 @@ else
                             <div class="form-row">
                                 <div class="form-group">
                                     <label class="form-label" for="add-exercise-sets">Sets</label>
-                                    <input id="add-exercise-sets" class="form-control form-control-sm" type="number" min="1" max="10" @bind="addSets" />
+                                    <input id="add-exercise-sets" class="form-control form-control-sm" type="number" min="1" max="20" @bind="addSets" />
                                 </div>
                                 <div class="form-group">
                                     <label class="form-label" for="add-exercise-reps-min">Reps min</label>
@@ -470,6 +474,15 @@ else
         addSelection = first is not null
             ? $"d:{first.Id}"
             : VisibleAddAccessories.FirstOrDefault() is { } accessory ? $"a:{accessory.AccessoryId}" : "";
+        PrefillAddTargets();
+    }
+
+    private void PrefillAddTargets()
+    {
+        var target = addOptions.Exercises.FirstOrDefault(d => $"d:{d.Id}" == addSelection)?.ExerciseDefaults.SingleOrDefault();
+        addSets = target?.Sets ?? 3;
+        addRepsMin = target?.RepsMin ?? 10;
+        addRepsMax = target?.RepsMax ?? 15;
     }
 
     private void CloseAddExercise()

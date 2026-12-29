@@ -99,6 +99,7 @@
                 <div class="ex-group-header @GetDayCss(day.DayType)">@day.Name</div>
                 @foreach (var ex in day.ExerciseSlots)
                 {
+                    if (defaults.TryGetValue(ex.ExerciseName, out var target)) target.ApplyTo(ex);
                     <div class="ex-row">
                         <span class="ex-name">
                             @ex.ExerciseName
@@ -223,6 +224,7 @@
     private Dictionary<int, int> accessorySource = [];
     private HashSet<int> autoMatched = [];
     private HashSet<string> exercisesNeedingEquipment = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, ExerciseDefault> defaults = new(StringComparer.OrdinalIgnoreCase);
 
     private sealed record RankedAccessory(AccessoryWeightOption Option, double Score);
 
@@ -239,9 +241,12 @@
         if (!RendererInfo.IsInteractive) return;
 
         var profile = await Gym.GetAsync();
+        var exercises = await ExerciseLibrary.GetExercisesAsync();
+        defaults = exercises.Where(e => e.UserId is null && e.ExerciseDefaults.Count > 0)
+            .ToDictionary(e => e.Name, e => e.ExerciseDefaults.Single(), StringComparer.OrdinalIgnoreCase);
         if (profile is null) return;
 
-        exercisesNeedingEquipment = (await ExerciseLibrary.GetExercisesAsync())
+        exercisesNeedingEquipment = exercises
             .Where(exercise => exercise.UserId is null && profile.Check(exercise.Equipment) == GymExerciseAvailability.MissingEquipment)
             .Select(exercise => exercise.Name)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);

@@ -68,4 +68,26 @@ public class PplSessionExercise
     public bool IsCompleted => Sets.Count > 0 && Sets.All(s => s.IsCompleted);
 
     public ICollection<PplSessionSet> Sets { get; set; } = [];
+
+    public void SetTargets(int count, int min, int max)
+    {
+        if (Sets.Any(s => s.IsCompleted || s.ActualWeight != null || s.ActualReps != null))
+            throw new InvalidOperationException("Cannot change targets after entering set results.");
+
+        TargetSets = count;
+        RepsMin = min;
+        RepsMax = max;
+        var working = Sets.Where(s => !s.IsExtraVolume).OrderBy(s => s.SetNumber).ToList();
+        foreach (var set in working.Skip(count)) Sets.Remove(set);
+        var number = 0;
+        foreach (var set in working.Take(count))
+        {
+            set.SetNumber = ++number;
+            set.TargetReps = max;
+        }
+        while (number < count)
+            Sets.Add(new PplSessionSet { SetNumber = ++number, TargetReps = max });
+        foreach (var extra in Sets.Where(s => s.IsExtraVolume).OrderBy(s => s.SetNumber))
+            extra.SetNumber = ++number;
+    }
 }

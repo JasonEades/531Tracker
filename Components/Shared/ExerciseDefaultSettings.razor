@@ -1,0 +1,104 @@
+@inject IExerciseLibraryService Library
+@inject ILogger<ExerciseDefaultSettings> Logger
+
+<section id="exercise-defaults" class="setup-card mb-3" aria-labelledby="defaults-heading">
+    <h2 id="defaults-heading">Default sets and reps</h2>
+    <p class="option-hint">Your PPL and Full Body programs use these targets when you create a plan, add this exercise or swap it in. For a fixed rep count, enter the same number twice.</p>
+    @if (!editing)
+    {
+        <p class="mt-2">@(saved is null ? "Using workout targets" : $"{saved.Sets} sets × {saved.RepsMin}–{saved.RepsMax} reps")</p>
+        <button type="button" class="btn btn-outline btn-sm mt-2" @onclick="Edit">@(saved is null ? "Set defaults" : "Edit defaults")</button>
+    }
+    else
+    {
+        <form @onsubmit="() => Save(false)" @onsubmit:preventDefault>
+            <div class="flex gap-1 mt-3">
+                <div class="form-group flex-1">
+                    <label class="form-label" for="default-sets">Sets</label>
+                    <input class="form-control" type="number" id="default-sets" required min="1" max="20" @bind="sets" />
+                </div>
+                <div class="form-group flex-1">
+                    <label class="form-label" for="default-min">Min reps</label>
+                    <input class="form-control" type="number" id="default-min" required min="1" max="100" @bind="min" />
+                </div>
+                <div class="form-group flex-1">
+                    <label class="form-label" for="default-max">Max reps</label>
+                    <input class="form-control" type="number" id="default-max" required min="1" max="100" @bind="max" />
+                </div>
+            </div>
+            <label class="flex gap-1 items-center">
+                <input type="checkbox" @bind="updatePlan" />
+                Also update this exercise in my active program
+            </label>
+            <p class="option-hint">Applies to every matching day on the default schedule. Customized weeks and workouts already underway stay as they are.</p>
+            <div class="flex flex-wrap gap-1 mt-3">
+                <button type="submit" class="btn btn-primary" disabled="@saving">Save defaults</button>
+                <button type="button" class="btn btn-ghost" disabled="@saving" @onclick="Cancel">Cancel</button>
+                @if (saved is not null)
+                {
+                    <button type="button" class="btn btn-outline" disabled="@saving" @onclick="() => Save(true)">Clear defaults</button>
+                }
+            </div>
+            @if (saved is not null)
+            {
+                <p class="option-hint">Clearing defaults leaves existing plans unchanged.</p>
+            }
+        </form>
+    }
+    @if (error is not null)
+    {
+        <p class="text-danger mt-2" role="alert">@error</p>
+    }
+    @if (message is not null)
+    {
+        <p class="mt-2" role="status">@message</p>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public ExerciseDefinition Exercise { get; set; } = null!;
+    private ExerciseDefault? saved;
+    private int sets, min, max;
+    private bool editing, saving, updatePlan;
+    private string? message, error;
+
+    protected override void OnInitialized() => saved = Exercise.ExerciseDefaults.SingleOrDefault();
+
+    private void Edit()
+    {
+        sets = saved?.Sets ?? 3;
+        min = saved?.RepsMin ?? 8;
+        max = saved?.RepsMax ?? 12;
+        updatePlan = true;
+        message = error = null;
+        editing = true;
+    }
+
+    private void Cancel()
+    {
+        editing = false;
+        error = null;
+    }
+
+    private async Task Save(bool clear)
+    {
+        if (saving) return;
+        saving = true;
+        error = null;
+        try
+        {
+            if (clear) await Library.ClearDefaultsAsync(Exercise.Id);
+            else await Library.SaveDefaultsAsync(Exercise.Id, sets, min, max, updatePlan);
+            saved = (await Library.GetExerciseAsync(Exercise.Id))?.ExerciseDefaults.SingleOrDefault();
+            message = clear ? "Defaults cleared." : "Defaults saved to your account.";
+            editing = false;
+        }
+        catch (ArgumentException ex) { error = ex.Message; }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Unable to save exercise defaults.");
+            error = "Couldn’t save exercise defaults. Please try again.";
+        }
+        finally { saving = false; }
+    }
+}

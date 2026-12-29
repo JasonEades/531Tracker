@@ -426,6 +426,9 @@ namespace FiveThreeOneTracker.Migrations
                         .IsConcurrencyToken()
                         .HasColumnType("text");
 
+                    b.Property<string>("CustomGymMachines")
+                        .HasColumnType("text");
+
                     b.Property<string>("DisplayName")
                         .HasColumnType("text");
 
@@ -726,6 +729,30 @@ namespace FiveThreeOneTracker.Migrations
                         .IsUnique();
 
                     b.ToTable("DailyStepRecords");
+                });
+
+            modelBuilder.Entity("FiveThreeOneTracker.Models.ExerciseDefault", b =>
+                {
+                    b.Property<string>("UserId")
+                        .HasColumnType("text");
+
+                    b.Property<int>("ExerciseDefinitionId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("RepsMax")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("RepsMin")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Sets")
+                        .HasColumnType("integer");
+
+                    b.HasKey("UserId", "ExerciseDefinitionId");
+
+                    b.HasIndex("ExerciseDefinitionId");
+
+                    b.ToTable("ExerciseDefaults");
                 });
 
             modelBuilder.Entity("FiveThreeOneTracker.Models.ExerciseDefinition", b =>
@@ -2796,6 +2823,21 @@ namespace FiveThreeOneTracker.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("FiveThreeOneTracker.Models.ExerciseDefault", b =>
+                {
+                    b.HasOne("FiveThreeOneTracker.Models.ExerciseDefinition", null)
+                        .WithMany("ExerciseDefaults")
+                        .HasForeignKey("ExerciseDefinitionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("FiveThreeOneTracker.Models.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("FiveThreeOneTracker.Models.ExerciseDefinition", b =>
                 {
                     b.HasOne("FiveThreeOneTracker.Models.ApplicationUser", "User")
@@ -3165,6 +3207,8 @@ namespace FiveThreeOneTracker.Migrations
 
             modelBuilder.Entity("FiveThreeOneTracker.Models.ExerciseDefinition", b =>
                 {
+                    b.Navigation("ExerciseDefaults");
+
                     b.Navigation("HelpVideoOverrides");
                 });
 

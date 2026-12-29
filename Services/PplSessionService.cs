@@ -583,15 +583,11 @@ public class PplSessionService(AppDbContext db, ICurrentUserService userContext)
         {
             ExerciseSlot = slot,
             ExerciseName = slot.ExerciseName,
-            TargetSets = slot.TargetSets,
-            RepsMin = slot.RepsMin,
-            RepsMax = slot.RepsMax,
             SuggestedWeight = weight,
             BarId = slot.IsBodyweight ? null : barId,
             OrderInSession = order
         };
-        for (var i = 1; i <= slot.TargetSets; i++)
-            exercise.Sets.Add(new PplSessionSet { SetNumber = i, TargetReps = slot.RepsMax });
+        exercise.SetTargets(slot.TargetSets, slot.RepsMin, slot.RepsMax);
         return exercise;
     }
 

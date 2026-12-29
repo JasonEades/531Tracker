@@ -6,7 +6,7 @@
 @* Exercise catalog plus the user's custom exercises. Hosted on the Exercises hub. *@
 
 <div>
-    <p class="text-muted mb-3">Choose exercises for PPL and Full Body workouts or 5/3/1 accessories. Add your own private exercise at the bottom.</p>
+    <p class="text-muted mb-3">Open an exercise to set your default sets and reps for PPL and Full Body workouts. Add a private exercise at the bottom.</p>
 
     <div class="setup-card mb-3">
         <div class="form-group">
@@ -58,6 +58,10 @@
                         <div class="exercise-index-name">@exercise.Name</div>
                         <div class="exercise-index-meta">
                             @exercise.PrimaryMuscle · @exercise.Equipment · @exercise.MovementType
+                            @if (exercise.ExerciseDefaults.SingleOrDefault() is { } target)
+                            {
+                                <span> · @target.Sets×@target.RepsMin–@target.RepsMax</span>
+                            }
                             @if (exercise.UserId is not null)
                             {
                                 <span> · Custom</span>
@@ -142,8 +146,14 @@
         <div class="flex gap-1">
             <div class="form-group flex-1">
                 <label class="form-label" for="custom-equipment">Equipment</label>
-                <input id="custom-equipment" class="form-control" maxlength="100" @bind="customEquipment"
+                <input id="custom-equipment" class="form-control" maxlength="100" list="my-gym-equipment" @bind="customEquipment"
                        placeholder="Dumbbells, flat bench" aria-describedby="custom-equipment-hint" />
+                <datalist id="my-gym-equipment">
+                    @foreach (var item in gymProfile?.Equipment.Order(StringComparer.OrdinalIgnoreCase) ?? GymEquipmentProfile.Options.Order())
+                    {
+                        <option value="@item"></option>
+                    }
+                </datalist>
                 <p id="custom-equipment-hint" class="option-hint">Use equipment names from Settings. Separate required items with commas and alternatives with “or”. Enter Bodyweight when no gear is needed.</p>
             </div>
             <div class="form-group flex-1">

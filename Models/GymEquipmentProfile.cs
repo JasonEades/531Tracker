@@ -1,6 +1,6 @@
 namespace FiveThreeOneTracker.Models;
 
-public sealed class GymEquipmentProfile(IEnumerable<string> equipment)
+public sealed class GymEquipmentProfile
 {
     public static IReadOnlyList<string> FreeWeights { get; } =
     [
@@ -11,13 +11,33 @@ public sealed class GymEquipmentProfile(IEnumerable<string> equipment)
     public static IReadOnlyList<string> Machines { get; } =
     [
         "Cable station", "Lat pulldown station", "Seated cable row station", "Rope attachment", "Close-grip handle",
-        "Chest press machine", "Pec deck machine", "T-bar row machine", "Leg press machine", "Hack squat machine",
+        "Chest press machine", "Pec deck machine", "T-bar row machine", "Chest supported row machine",
+        "Leg press machine", "Hack squat machine",
         "Leg curl machine", "Leg extension machine", "Calf raise machine", "Seated calf raise machine",
         "Hip abduction machine", "Hip adduction machine"
     ];
 
     public static IReadOnlyList<string> Options { get; } = [.. FreeWeights, .. Machines];
-    public IReadOnlySet<string> Equipment { get; } = equipment.ToHashSet(StringComparer.OrdinalIgnoreCase);
+    public IReadOnlySet<string> Equipment { get; }
+    public IReadOnlySet<string> CustomMachines { get; }
+
+    public GymEquipmentProfile(IEnumerable<string> equipment, IEnumerable<string>? customMachines = null)
+    {
+        Equipment = equipment.Select(name => name.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        CustomMachines = (customMachines ?? []).Select(name => name.Trim()).Concat(Equipment)
+            .Except(Options, StringComparer.OrdinalIgnoreCase).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    public static string ValidateMachineName(string name)
+    {
+        name = name.Trim();
+        if (name.Length is < 1 or > 100 || name.Any(char.IsControl) || name.Contains(';') || name.Contains(',')
+            || name.Contains(" or ", StringComparison.OrdinalIgnoreCase) || name.EndsWith(" optional", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Use a single machine name of 1–100 characters without commas, semicolons, “ or ” or a trailing “optional”.");
+        if (IsBuiltIn(name.ToLowerInvariant()))
+            throw new ArgumentException("That equipment is already listed. Select it above.");
+        return name;
+    }
 
     public GymExerciseAvailability Check(string? requirements)
     {
@@ -49,7 +69,9 @@ public sealed class GymEquipmentProfile(IEnumerable<string> equipment)
         _ => Equipment.Contains(CanonicalName(equipment))
     };
 
-    private static bool IsKnown(string equipment) => equipment is "bodyweight" or "bench"
+    private bool IsKnown(string equipment) => CustomMachines.Contains(equipment) || IsBuiltIn(equipment);
+
+    private static bool IsBuiltIn(string equipment) => equipment is "bodyweight" or "bench"
         || Options.Contains(CanonicalName(equipment), StringComparer.OrdinalIgnoreCase);
 
     private static string CanonicalName(string equipment) => equipment switch
@@ -59,6 +81,7 @@ public sealed class GymEquipmentProfile(IEnumerable<string> equipment)
         "incline bench" => "Adjustable bench",
         "cable" => "Cable station",
         "weight" => "Weight plates",
+        "chest-supported row machine" => "Chest supported row machine",
         _ => equipment
     };
 }

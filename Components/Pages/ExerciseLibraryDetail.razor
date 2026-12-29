@@ -26,6 +26,7 @@
     else
     {
         var videoUrl = ExerciseHelpVideoLinks.GetWatchUrl(exercise);
+        <ExerciseDefaultSettings @key="exercise.Id" Exercise="exercise" />
         <div class="setup-card mb-3">
             <div class="flex flex-wrap gap-1 items-center">
                 <a class="btn btn-primary" href="@(videoUrl ?? ExerciseHelpVideoLinks.GetSearchUrl(exercise))"

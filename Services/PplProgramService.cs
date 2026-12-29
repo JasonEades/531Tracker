@@ -227,6 +227,8 @@ public class PplProgramService(
             DayTemplates = templates
         };
 
+        var targets = await db.ExerciseDefaults.AsNoTracking().Where(d => d.UserId == userId)
+            .ToDictionaryAsync(d => d.ExerciseDefinitionId);
         var catalogByName = await db.ExerciseDefinitions
             .Where(definition => definition.UserId == null)
             .ToDictionaryAsync(definition => definition.Name, StringComparer.OrdinalIgnoreCase);
@@ -237,8 +239,10 @@ public class PplProgramService(
         var startingWeights = new List<(PplExerciseSlot Slot, PplWeightSuggestion Weight)>();
         foreach (var slot in templates.SelectMany(template => template.ExerciseSlots))
         {
-            if (catalogByName.TryGetValue(slot.ExerciseName, out var definition))
+            if (slot.ExerciseDefinitionId is null && catalogByName.TryGetValue(slot.ExerciseName, out var definition))
                 slot.ExerciseDefinitionId = definition.Id;
+            if (slot.ExerciseDefinitionId is int id && targets.TryGetValue(id, out var target))
+                target.ApplyTo(slot);
             if (slot.IsBodyweight) continue;
 
             var history = weightHistory.FindHeaviest(slot.ExerciseName);
